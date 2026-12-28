@@ -4,13 +4,19 @@
 
 from presto import Presto
 
-# Start the display first and blank it, so boot-up noise is not left showing
+# Start the display first and put up the splash screen straight away. The
+# backlight is only off while it is drawn, to hide boot-up noise.
 presto = Presto(full_res=True)
 display = presto.display
 presto.set_backlight(0)
 display.set_pen(display.create_pen(0, 0, 0))
 display.clear()
+display.set_font("bitmap8")
+display.set_pen(display.create_pen(255, 255, 255))
+display.text("Topsham Tides & Weather", 20, 200, 440, 3)
+display.text("Starting...", 20, 240, 440, 2)
 presto.update()
+presto.set_backlight(0.8)
 
 import gc
 import json
@@ -54,12 +60,14 @@ LON = -3.4646
 EXMOUTH_MEASURE_ID = "45127-level-tidal_level-i-15_min-mAOD"  # Exmouth Gauge
 TOPSHAM_MEASURE_ID = "45180-level-stage-i-15_min-mAOD"        # River Exe at Topsham
 TOPSHAM_LAG_MINS = 25          # +25 min river lag from Exmouth to Topsham
-EXMOUTH_CD_OFFSET = 1.98       # +1.98 m ODN to Exmouth Chart Datum
-TOPSHAM_CD_OFFSET = 1.83       # +1.83 m ODN to Topsham Chart Datum
-TOPSHAM_MIN_CD = 2.72          # 45180 bottoms out here; ignore readings this low
+EXMOUTH_CD_OFFSET = 1.83       # Exmouth Dock: Admiralty Tide Tables figure
+TOPSHAM_CD_OFFSET = 1.75       # Topsham: Admiralty Tide Tables (2009) figure
+FLAT_READINGS = 4              # 45180 unchanged over this many readings (45 min)...
+FLAT_SPREAD_M = 0.015          # ...to within 1cm...
+FLAT_EXM_MOVE_M = 0.25         # ...while Exmouth moves, or is well above or below
+FLAT_MAX_CD = 3.5              # Never treat a level above this as cut off
 TIDAL_CYCLE_SECS = 44714       # Mean semi-diurnal tidal period (12h 25m 14s)
 HALF_CYCLE_SECS = 22357        # Mean flood/ebb duration (~6h 12m 37s)
-SLACK_WINDOW_SECS = 20 * 60    # +/- 20 minutes around HW and LW
 STALE_GAUGE_SECS = 45 * 60     # Treat 45180 as offline if reading > 45m old
 UPDATE_INTERVAL_MS = 15 * 60 * 1000  # Refresh web APIs every 15 minutes
 FETCH_TIMEOUT_SECS = 10        # Per request; raise if the EA API often times out
@@ -88,17 +96,16 @@ SWW_STALE_SECS = 60 * 60              # Flag our copy if not refreshed for an ho
 # Some MicroPython builds count time from 2000 instead of 1970
 UNIX_OFFSET = 946684800 if time.gmtime(0)[0] == 2000 else 0
 
-# --- HAND-WAVE, SWIPE & NIGHT-VISION SETTINGS ---
-PROX_WAKE_DELTA = 15           # Rise above the resting reading that counts as a wave
+# --- SWIPE & NIGHT-VISION SETTINGS ---
 NIGHT_LUX_ON = 0.2             # Red night mode below this (complete darkness)
 NIGHT_LUX_OFF = 1.0            # Back to day colours above this
 FULL_LIGHT_LUX = 200.0         # Full brightness at or above this
-MIN_BACKLIGHT = 0.06           # Darkness, or dimmed by a hand wave
+MIN_BACKLIGHT = 0.15           # Darkness (screen asleep at night)
 NIGHT_WAKE_BACKLIGHT = 0.35
 NIGHT_WAKE_TIMEOUT_MS = 30000
 SWIPE_MIN_PX = 65              # Minimum horizontal drag in pixels to change page
 
-PAGES = ["EXMOUTH MARINA", "TOPSHAM", "WEATHER", "FORECAST", "WATER QUALITY", "SENSORS"]
+PAGES = ["EXMOUTH", "TOPSHAM", "WEATHER", "FORECAST", "WATER QUALITY", "SENSORS"]
 PAGE_WEATHER, PAGE_FORECAST, PAGE_WATER, PAGE_SENSORS = 2, 3, 4, 5
 # Point at sea off Exmouth used for the inshore forecast
 SEA_LAT = 50.56
@@ -137,6 +144,8 @@ if LSM6DS3:
 
 # --- DAYTIME COLOUR PALETTE ---
 DAY_PALETTE = {
+    "btn_prev": display.create_pen(235, 135, 135),
+    "btn_next": display.create_pen(125, 205, 150),
     "red_dark": display.create_pen(190, 20, 20),
     "red_light": display.create_pen(255, 160, 160),
     "bg": display.create_pen(12, 18, 28),
@@ -153,26 +162,10 @@ DAY_PALETTE = {
     "alert": display.create_pen(239, 68, 68),
 }
 
-# --- SLACK WATER PURPLE PALETTE (DAYLIGHT) ---
-SLACK_PALETTE = {
-    "red_dark": display.create_pen(190, 20, 20),
-    "red_light": display.create_pen(255, 160, 160),
-    "bg": display.create_pen(22, 12, 38),
-    "card": display.create_pen(38, 20, 64),
-    "card_alt": display.create_pen(58, 30, 96),
-    "primary": display.create_pen(248, 244, 255),
-    "muted": display.create_pen(186, 160, 224),
-    "accent": display.create_pen(56, 189, 248),     # Keep live Topsham 45180 blue
-    "yellow": display.create_pen(250, 204, 21),     # Keep predicted tide yellow
-    "amber": display.create_pen(216, 180, 254),
-    "green": display.create_pen(192, 132, 252),
-    "purple": display.create_pen(216, 180, 254),
-    "purple_bg": display.create_pen(76, 36, 124),
-    "alert": display.create_pen(244, 114, 182),
-}
-
 # --- MARINE RED NIGHT-VISION PALETTE ---
 NIGHT_PALETTE = {
+    "btn_prev": display.create_pen(175, 34, 34),
+    "btn_next": display.create_pen(120, 22, 22),
     "red_dark": display.create_pen(125, 8, 8),
     "red_light": display.create_pen(255, 140, 130),
     "bg": display.create_pen(0, 0, 0),
@@ -198,17 +191,17 @@ AREA_NEXT = (325, 424, 155, 56)
 
 # --- TIDE GAUGE STATIONS ---
 class Station:
-    def __init__(self, measure_id, cd_offset, number, min_cd=None):
+    def __init__(self, measure_id, cd_offset, number):
         self.measure_id = measure_id
         self.cd_offset = cd_offset
-        self.min_cd = min_cd
         self.number = number
-        self.label = "EA Station %s (+%.2fm CD)" % (number, cd_offset)
+        self.label = "Environment Agency Gauge %s" % number
         self.odn = None
         self.cd = None
-        self.trend = "STEADY"
+        self.trend = None
         self.latest_ep = None
         self.hist_cd = []       # List of (epoch, chart_datum_m)
+        self.cut = []           # Times when the gauge had stopped following the tide
         self.hw_epoch = None
         self.lw_epoch = None
         self.status = "Syncing %s..." % number
@@ -220,17 +213,17 @@ class Station:
         age = self.age_secs()
         return self.cd is not None and age is not None and age <= STALE_GAUGE_SECS
 
-    def usable(self, cd):
-        """False for readings at the gauge's minimum (with rounding margin)."""
-        return self.min_cd is None or cd > self.min_cd + 0.005
+    def is_cut(self):
+        """True if the gauge has flat-lined and stopped following the tide."""
+        return self.cd is not None and self.latest_ep in self.cut
 
     def is_live(self):
-        """Recent and above the minimum, so safe to show as current height."""
-        return self.is_fresh() and self.usable(self.cd)
+        """Recent and following the tide, so safe to show as current height."""
+        return self.is_fresh() and not self.is_cut()
 
 
 ex = Station(EXMOUTH_MEASURE_ID, EXMOUTH_CD_OFFSET, "45127")
-tq = Station(TOPSHAM_MEASURE_ID, TOPSHAM_CD_OFFSET, "45180", TOPSHAM_MIN_CD)
+tq = Station(TOPSHAM_MEASURE_ID, TOPSHAM_CD_OFFSET, "45180")
 
 # --- APP STATE ---
 state = {
@@ -248,8 +241,6 @@ state = {
     "in_hum": None,
     "lux": None,
     "prox": 0,
-    "prox_base": None,   # Resting proximity reading
-    "hand_since": 0,
     "acc": (0.0, 0.0, 1.0),
     "gyro": (0.0, 0.0, 0.0),
     "cal": [0.0, 0.0, 0.0],   # Heel, pitch and yaw-rate readings treated as zero
@@ -262,8 +253,7 @@ state = {
     "auto_night": False,      # What the light sensor says
     "night_override": None,   # Set by pad B until the room light changes
     "screen_dimmed": False,
-    "last_wave_ms": 0,
-    "hand_present": False,
+    "last_wake_ms": 0,
     "backlight": 0.8,
     "wind_unit": "kt",
     # Inshore forecast rows: [epoch, knots, deg, gust, code, visibility_m, wave_m]
@@ -272,7 +262,6 @@ state = {
     "leds_on": True,
     "syncing": False,
     "clock_ok": False,
-    "slack": False,
     # Storm overflows
     "so_total": 0,
     "so_offline": 0,
@@ -301,8 +290,33 @@ def shifted(ep, secs):
     return None if ep is None else ep + secs
 
 
+def find_cutoffs(chron):
+    """Times when 45180 sat at low water while the tide carried on without it.
+
+    There is no fixed minimum: the level it sticks at can differ from tide to
+    tide, so a flat line is spotted by comparing with Exmouth.
+    """
+    cut = set()
+    exm = topsham_predicted()
+    for i in range(len(chron) - FLAT_READINGS + 1):
+        window = chron[i:i + FLAT_READINGS]
+        levels = [cd for _, cd in window]
+        level = max(levels)
+        if (level - min(levels) > FLAT_SPREAD_M or level > FLAT_MAX_CD
+                or window[-1][0] - window[0][0] > FLAT_READINGS * 900):
+            continue
+        near = [h for t, h in exm
+                if window[0][0] - 480 <= t <= window[-1][0] + 480]
+        if len(near) < FLAT_READINGS - 1:
+            continue            # Not enough Exmouth data to compare with
+        if (max(near) - min(near) > FLAT_EXM_MOVE_M or max(near) < level - 0.1
+                or min(near) > level + 0.5):    # Sea well above a stuck reading
+            cut.update(ep for ep, _ in window)
+    return sorted(cut)
+
+
 def topsham_turning_points():
-    """HW from 45180 if recent; LW from Exmouth, as 45180 bottoms out."""
+    """HW from 45180 if recent; LW from Exmouth, as 45180 goes flat at low water."""
     lag = TOPSHAM_LAG_MINS * 60
     hw = shifted(ex.hw_epoch, lag)
     if tq.is_fresh() and tq.hw_epoch is not None:
@@ -313,7 +327,7 @@ def topsham_turning_points():
 def topsham_trend():
     if tq.is_live() and tq.trend is not None:
         return tq.trend
-    return ex.trend if ex.is_fresh() else "STEADY"
+    return ex.trend if ex.is_fresh() else None
 
 
 def topsham_predicted():
@@ -323,31 +337,9 @@ def topsham_predicted():
     return [(ep + lag, cd + adjust) for (ep, cd) in ex.hist_cd]
 
 
-def is_ex_slack():
-    age = ex.age_secs()
-    if age is None or age > MAX_EXTRAPOLATE_SECS:
-        return False
-    return check_slack_window(ex.hw_epoch, ex.lw_epoch)
-
-
-def is_tq_slack():
-    age = ex.age_secs()
-    if not tq.is_fresh() and (age is None or age > MAX_EXTRAPOLATE_SECS):
-        return False
-    return check_slack_window(*topsham_turning_points())
-
-
-def is_currently_slack():
-    if state["page_idx"] == 1:
-        return is_tq_slack()
-    return is_ex_slack() or is_tq_slack()
-
-
 def get_pal():
     if state["night_mode"]:
         return NIGHT_PALETTE
-    if state["page_idx"] in (0, 1) and is_currently_slack():
-        return SLACK_PALETTE
     return DAY_PALETTE
 
 
@@ -429,21 +421,49 @@ def deg_to_compass(deg):
     return dirs[int((deg + 11.25) / 22.5) % 16]
 
 
-def check_slack_window(hw_ep, lw_ep):
-    now_ep = time.time()
-    for target_ep in (hw_ep, lw_ep):
-        if target_ep is not None:
-            for shift in (-TIDAL_CYCLE_SECS, 0, TIDAL_CYCLE_SECS):
-                if abs((target_ep + shift) - now_ep) <= SLACK_WINDOW_SECS:
-                    return True
-    return False
+NIGHT_LED_LEVEL = 45      # Red level out of 255 at night, screen awake
+ASLEEP_LED_LEVEL = 10     # ...and with the screen asleep
+DIM_LED_SCALE = 0.08
 
 
-def refresh_slack_flags():
-    now_slack = is_ex_slack() or is_tq_slack()
-    if state["slack"] != now_slack:
-        state["slack"] = now_slack
-        set_tide_leds()
+def led_percent():
+    """How bright the rear LEDs are being driven."""
+    if not state["leds_on"]:
+        return 0
+    if state["night_mode"]:
+        level = ASLEEP_LED_LEVEL if state["screen_dimmed"] else NIGHT_LED_LEVEL
+        return int(level * 100 / 255 + 0.5)
+    return int(DIM_LED_SCALE * 100 + 0.5) if state["screen_dimmed"] else 100
+
+
+TIDE_RGB = {
+    "SLACK": (175, 55, 255),     # Purple
+    "FLOODING": (0, 200, 110),   # Green
+    "EBBING": (255, 130, 0),     # Orange
+    "NO TREND": (120, 140, 160), # Grey: not enough readings to tell
+    "OLD DATA": (255, 40, 40),   # Red
+}
+TIDE_PENS = {key: display.create_pen(*rgb) for key, rgb in TIDE_RGB.items()}
+
+
+def tide_state():
+    """What the tide is doing on the page in view; sets both LEDs and text."""
+    if state["page_idx"] == 0:
+        if ex.cd is not None and not ex.is_fresh():
+            return "OLD DATA"
+        return ex.trend or "NO TREND"
+    if state["page_idx"] == 1:
+        source = tq if tq.is_live() else ex
+        if source.cd is not None and not source.is_fresh():
+            return "OLD DATA"
+        return topsham_trend() or "NO TREND"
+    return (ex.trend if ex.is_fresh() else None) or "NO TREND"
+
+
+def tide_pen(pal, key):
+    if state["night_mode"]:      # The LEDs are red at night too
+        return pal["alert"] if key == "OLD DATA" else pal["primary"]
+    return TIDE_PENS.get(key, TIDE_PENS["NO TREND"])
 
 
 def set_tide_leds():
@@ -453,25 +473,13 @@ def set_tide_leds():
         return
 
     if state["night_mode"]:
-        red_val = 10 if state["screen_dimmed"] else 45
+        red_val = ASLEEP_LED_LEVEL if state["screen_dimmed"] else NIGHT_LED_LEVEL
         for i in range(7):
             presto.set_led_rgb(i, red_val, 0, 0)
         return
 
-    scale = 0.08 if state["screen_dimmed"] else 1.0
-    if is_currently_slack():
-        r, g, b = 175, 55, 255  # Purple for Slack Water (+/- 20m HW & LW)
-    else:
-        if state["page_idx"] == 1:
-            trend = topsham_trend()
-        else:
-            trend = ex.trend if ex.is_fresh() else "STEADY"
-        if trend == "FLOODING":
-            r, g, b = 0, 140, 255
-        elif trend == "EBBING":
-            r, g, b = 255, 130, 0
-        else:
-            r, g, b = 0, 200, 110
+    scale = DIM_LED_SCALE if state["screen_dimmed"] else 1.0
+    r, g, b = TIDE_RGB.get(tide_state(), TIDE_RGB["NO TREND"])
 
     r = int(r * scale)
     g = int(g * scale)
@@ -500,8 +508,8 @@ def update_night_and_backlight(now_ms):
 
     is_night = state["night_mode"]
 
-    if is_night and not state["screen_dimmed"] and state["last_wave_ms"] > 0:
-        if elapsed_over(now_ms, state["last_wave_ms"], NIGHT_WAKE_TIMEOUT_MS):
+    if is_night and not state["screen_dimmed"] and state["last_wake_ms"] > 0:
+        if elapsed_over(now_ms, state["last_wake_ms"], NIGHT_WAKE_TIMEOUT_MS):
             state["screen_dimmed"] = True
             set_tide_leds()
 
@@ -532,7 +540,7 @@ def update_night_and_backlight(now_ms):
 def wake_screen(now_ms):
     was_dimmed = state["screen_dimmed"]
     state["screen_dimmed"] = False
-    state["last_wave_ms"] = now_ms
+    state["last_wake_ms"] = now_ms
     update_night_and_backlight(now_ms)
     if was_dimmed:
         set_tide_leds()
@@ -543,40 +551,17 @@ def elapsed_over(now_ms, then_ms, limit_ms):
     return not 0 <= time.ticks_diff(now_ms, then_ms) <= limit_ms
 
 
-def poll_proximity_wave(now_ms):
-    """Wake the screen when something comes near the sensor. Never dims it."""
+def poll_light():
+    """Keep the light and proximity readings fresh."""
     if not ltr:
-        return False
+        return
     try:
         reading = ltr.get_reading()
-        if reading is None:
-            return False
-        state["lux"] = reading[BreakoutLTR559.LUX]
-        prox = state["prox"] = reading[BreakoutLTR559.PROXIMITY]
+        if reading is not None:
+            state["lux"] = reading[BreakoutLTR559.LUX]
+            state["prox"] = reading[BreakoutLTR559.PROXIMITY]
     except Exception:
-        return False
-
-    base = state["prox_base"]
-    if base is None or prox < base:
-        state["prox_base"] = prox
-        state["hand_present"] = False
-        return False
-
-    rise = prox - base
-    if not state["hand_present"]:
-        if rise >= PROX_WAKE_DELTA:
-            state["hand_present"] = True
-            state["hand_since"] = now_ms
-            was_dimmed = state["screen_dimmed"]
-            wake_screen(now_ms)
-            return was_dimmed
-        state["prox_base"] = base + rise * 0.02     # Follow slow drift
-    elif rise < PROX_WAKE_DELTA / 2:
-        state["hand_present"] = False
-    elif elapsed_over(now_ms, state["hand_since"], 10000):
-        state["prox_base"] = prox                   # Something left in front
-        state["hand_present"] = False
-    return False
+        pass
 
 
 def draw_status(msg):
@@ -694,22 +679,17 @@ def get_nearest_and_next_turning_points(hw_ep, lw_ep):
     return nearest_lbl, nearest_ep, next_lbl, next_ep
 
 
-def format_nearest_tide_countdown(hw_ep, lw_ep, is_slack, pal):
-    nearest_lbl, nearest_ep, next_lbl, next_ep = get_nearest_and_next_turning_points(hw_ep, lw_ep)
-    if nearest_ep is None:
-        return "HW --h --m", pal["muted"], "NEXT HW ~--:-- Z"
+def format_tide_countdown(hw_ep, lw_ep):
+    """(countdown, time) for the closest HW or LW, past or coming."""
+    label, ep = get_nearest_and_next_turning_points(hw_ep, lw_ep)[:2]
+    if ep is None:
+        return "HW --h --m", "~--:-- Z"
 
-    now_ep = time.time()
-    diff = int(nearest_ep - now_ep)
+    diff = int(ep - time.time())
     abs_s = abs(diff)
-    hrs = abs_s // 3600
-    mins = (abs_s % 3600) // 60
-
-    col = pal["purple"] if is_slack else (pal["accent"] if diff > 0 else pal["amber"])
     sign = "-" if diff >= 0 else "+"
-    pill_txt = f"{nearest_lbl} {sign}{hrs}h {mins:02d}m"
-    next_txt = f"NEXT {next_lbl} ~{epoch_to_uk_time_str(next_ep)}"
-    return pill_txt, col, next_txt
+    countdown = f"{label} {sign}{abs_s // 3600}h {(abs_s % 3600) // 60:02d}m"
+    return countdown, f"~{epoch_to_uk_time_str(ep)}"
 
 
 def ensure_wifi():
@@ -764,17 +744,18 @@ def fetch_ea_station(station):
             station.latest_ep, station.cd = chron[-1]
             log_levels(station, chron)
             station.odn = station.cd - station.cd_offset
-            station.hist_cd = [pt for pt in chron if station.usable(pt[1])]
+            station.cut = find_cutoffs(chron) if station is tq else []
+            station.hist_cd = [pt for pt in chron if pt[0] not in station.cut]
 
             station.trend = None
-            if len(chron) >= 3 and all(station.usable(h) for _, h in chron[-3:]):
+            if len(chron) >= 3 and all(t not in station.cut for t, _ in chron[-3:]):
                 delta = chron[-1][1] - chron[-3][1]
                 if delta > 0.03:
                     station.trend = "FLOODING"
                 elif delta < -0.03:
                     station.trend = "EBBING"
                 else:
-                    station.trend = "STEADY"
+                    station.trend = "SLACK"
 
             station.hw_epoch, station.lw_epoch = find_turning_points(station.hist_cd)
             station.status = station.label
@@ -871,23 +852,23 @@ def from_quay(lat, lon, watercourse):
 
 
 def tide_direction():
-    """"RISING", "FALLING", "SLACK" or None, from the estimated HW/LW times."""
-    age = ex.age_secs()
+    """"FLOODING", "EBBING", "SLACK" or None, the same terms as the tide pages."""
+    trend = topsham_trend()      # What the gauges are doing now
+    if trend and (tq.is_live() or ex.is_fresh()):
+        return trend
+    age = ex.age_secs()          # Otherwise estimate from the HW/LW times
     if age is None or age > MAX_EXTRAPOLATE_SECS:
         return None
-    hw, lw = topsham_turning_points()
-    next_lbl = get_nearest_and_next_turning_points(hw, lw)[2]
+    next_lbl = get_nearest_and_next_turning_points(*topsham_turning_points())[2]
     if next_lbl is None:
         return None
-    if check_slack_window(hw, lw):
-        return "SLACK"
-    return "RISING" if next_lbl == "HW" else "FALLING"
+    return "FLOODING" if next_lbl == "HW" else "EBBING"
 
 
 def discharge_colour(side, tide):
     """Light red only when the tide is carrying it away from the Quay."""
-    away = ((side == "up" and tide == "RISING") or
-            (side == "down" and tide == "FALLING"))
+    away = ((side == "up" and tide == "FLOODING") or
+            (side == "down" and tide == "EBBING"))
     return "red_light" if away else "red_dark"
 
 
@@ -1168,6 +1149,8 @@ def save_cache():
     data = {"state": {key: state[key] for key in CACHE_FIELDS}}
     for st in (ex, tq):
         data[st.number] = {key: getattr(st, key) for key in STATION_FIELDS}
+        data[st.number]["offset"] = st.cd_offset
+        data[st.number]["cut"] = st.cut
     return save_json("cache.json", data)
 
 
@@ -1200,6 +1183,15 @@ def apply_cache(data):
         for st in (ex, tq):
             for key in STATION_FIELDS:
                 setattr(st, key, data[st.number][key])
+            st.cut = data[st.number].get("cut", [])
+            old = 1.98 if st is ex else 1.83    # Saves made before "offset"
+            shift = st.cd_offset - data[st.number].get("offset", old)
+            if shift:
+                if st.cd is not None:
+                    st.cd += shift
+                st.hist_cd = [[ep, cd + shift] for ep, cd in st.hist_cd]
+            if st.trend == "STEADY":
+                st.trend = None      # Old saves used this for "unknown" too
             st.status = "Saved data"
         if state["so_checked"] is not None:
             state["so_status"] = "Saved data"
@@ -1268,6 +1260,17 @@ def toggle_leds():
     save_settings()
 
 
+def quay_position(where):
+    """Signed distance from the Quay: upstream positive, downstream negative."""
+    try:
+        km = float(where.split()[0])
+    except (ValueError, IndexError):
+        return -9999.0      # Position unknown: listed last
+    if "Quay" in where:
+        return 0.0
+    return km if "upstream" in where else -km
+
+
 def water_rows(tide):
     """(colour, time, name, distance, word) for every row on the water page."""
     rows = [(discharge_colour(i[3], tide), i[0], i[1], i[2], "for ") for i in state["so_active"]]
@@ -1275,9 +1278,11 @@ def water_rows(tide):
     older = time.time() - SWW_RECENT_SECS
     week = time.time() - SWW_HISTORY_SECS
     past = [h for h in state["so_history"] if h[2] is not None and week <= h[2] < older]
-    past.sort(key=lambda h: h[2], reverse=True)
-    rows += [("muted", h[2], h[3], h[4], "ended ") for h in past]
-    return rows
+    # Furthest upstream first, through to furthest downstream
+    rows.sort(key=lambda row: quay_position(row[3]), reverse=True)
+    older_rows = [("muted", h[2], h[3], h[4], "ended ") for h in past]
+    older_rows.sort(key=lambda row: quay_position(row[3]), reverse=True)
+    return rows + older_rows
 
 
 def scroll_water(step):
@@ -1306,7 +1311,7 @@ def toggle_night(now_ms):
     target = not state["night_mode"]
     state["night_override"] = None if target == state["auto_night"] else target
     state["screen_dimmed"] = False
-    state["last_wave_ms"] = now_ms
+    state["last_wake_ms"] = now_ms
     update_night_and_backlight(now_ms)
     set_tide_leds()
 
@@ -1352,6 +1357,7 @@ POINTS = ("North", "Northeast", "East", "Southeast",
           "South", "Southwest", "West", "Northwest")
 SEA_STATES = ((0.5, "Smooth"), (1.25, "Slight"), (2.5, "Moderate"), (4, "Rough"),
               (6, "Very rough"), (9, "High"), (99, "Very high"))
+SHORT_POINTS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 VIS_NAMES = ("Very poor", "Poor", "Moderate", "Good")
 
 
@@ -1394,8 +1400,8 @@ def mean_direction(rows):
     return math.degrees(math.atan2(x, y)) % 360
 
 
-def point_name(deg):
-    return POINTS[int((deg + 22.5) // 45) % 8]
+def point_name(deg, names=POINTS):
+    return names[int((deg + 22.5) // 45) % 8]
 
 
 def wind_range(rows):
@@ -1404,23 +1410,33 @@ def wind_range(rows):
     high = wind_value(max(r[1] for r in rows), unit)
     if low == high:
         text = str(low)
-    elif unit == "Bft" and high - low == 1:
-        text = "%d or %d" % (low, high)
     else:
-        text = "%d to %d" % (low, high)
+        text = "%d-%d" % (low, high)
     return text if unit == "Bft" else text + " " + unit
+
+
+LINE_W = 415      # Room for one line of text in a forecast box
+
+
+def fits(text):
+    return display.measure_text(text, 2) <= LINE_W
 
 
 def wind_words(first, later):
     d1, d2 = mean_direction(first), mean_direction(later)
-    text = "%s %s" % (point_name(d1), wind_range(first))
+    now, then = wind_range(first), wind_range(later)
     turn = (d2 - d1 + 180) % 360 - 180
-    if abs(turn) >= 45:
-        word = "veering" if turn > 0 else "backing"
-        return text + ", %s %s %s later." % (word, point_name(d2), wind_range(later))
-    if wind_range(later) != wind_range(first):
-        return text + ", %s later." % wind_range(later)
-    return text + "."
+    for names in (POINTS, SHORT_POINTS):    # Shorten only if it won't fit
+        text = "%s %s" % (point_name(d1, names), now)
+        if abs(turn) >= 45:
+            word = "veering" if turn > 0 else "backing"
+            text += ", %s %s %s later" % (word, point_name(d2, names),
+                                          then.split()[0])
+        elif then != now:
+            text += ", %s later" % then.split()[0]
+        if fits(text):
+            return text
+    return text.replace(" veering", "").replace(" backing", "")
 
 
 def sea_words(first, later):
@@ -1429,46 +1445,81 @@ def sea_words(first, later):
         if not waves:
             return None
         low, high = sea_name(min(waves)), sea_name(max(waves))
-        return low if low == high else "%s or %s" % (low, high.lower())
+        return low if low == high else "%s-%s" % (low, high.lower())
     now, then = describe(first), describe(later)
     if now is None:
-        return "Not available."
+        return "Not available"
     if then is None or then == now:
-        return now + "."
-    return "%s, becoming %s later." % (now, then.lower())
+        return now
+    text = "%s, %s later" % (now, then.lower())
+    if fits(text):
+        return text
+    # Too long for one line: just give the biggest sea expected in each half
+    now, then = (sea_name(max(r[6] for r in rows if r[6] is not None))
+                 for rows in (first, later))
+    return "Up to %s, %s later" % (now.lower(), then.lower())
+
+
+# (short name, one-line description) for each kind of weather
+WEATHER_NOTES = {
+    "fair": ("fair", "Fair: dry and settled"),
+    "rain": ("rain", "Rain: longer, steady wet spells"),
+    "showers": ("showers", "Showers: brief bursts, bright gaps"),
+    "drizzle": ("drizzle", "Drizzle: fine rain, poorer view"),
+    "thundery showers": ("thunder", "Thundery: sudden gusts, lightning"),
+    "snow": ("snow", "Snow: wintry, poor visibility"),
+    "fog": ("fog", "Fog: visibility under 1000 metres"),
+}
+
+
+def weather_types(rows):
+    """Up to two kinds of weather in these hours, most significant first."""
+    codes = [r[4] for r in rows if r[4] is not None]
+    found = []
+    for name, low, high in (("thundery showers", 95, 99), ("snow", 71, 77),
+                            ("snow", 85, 86), ("rain", 61, 67), ("showers", 80, 82),
+                            ("drizzle", 51, 57), ("fog", 45, 48)):
+        if name not in found and any(low <= c <= high for c in codes):
+            found.append(name)
+    return found[:2] or ["fair"]
 
 
 def weather_words(first, later):
-    def describe(rows):
-        codes = [r[4] for r in rows if r[4] is not None]
-        found = []
-        for name, low, high in (("thundery showers", 95, 99), ("snow", 71, 77),
-                                ("snow", 85, 86), ("rain", 61, 67), ("showers", 80, 82),
-                                ("drizzle", 51, 57), ("fog", 45, 48)):
-            if name not in found and any(low <= c <= high for c in codes):
-                found.append(name)
-        return " and ".join(found[:2]) or "fair"
-    now, then = describe(first), describe(later)
-    text = now[0].upper() + now[1:]
-    return text + "." if now == then else "%s, %s later." % (text, then)
+    """The description of the main weather now."""
+    return WEATHER_NOTES[weather_types(first)[0]][1]
+
+
+def weather_extra(first, later):
+    """Anything else, for the right of the title: 'also rain, fair later'."""
+    now, then = weather_types(first), weather_types(later)
+    parts = []
+    if len(now) > 1:
+        parts.append("also " + WEATHER_NOTES[now[1]][0])
+    if then[0] != now[0]:
+        parts.append(WEATHER_NOTES[then[0]][0] + " later")
+    text = ", ".join(parts)
+    return text[:1].upper() + text[1:]
 
 
 def visibility_words(first, later):
     def describe(rows):
         seen = [visibility_class(r[5]) for r in rows if r[5] is not None]
         if not seen:
-            return None
+            return None, None
         worst, usual = min(seen), sorted(seen)[len(seen) // 2]
-        text = VIS_NAMES[usual]
+        name = VIS_NAMES[usual]
         if worst < usual:
-            text += ", occasionally " + VIS_NAMES[worst].lower()
-        return text
-    now, then = describe(first), describe(later)
+            return name, "%s, at times %s" % (name, VIS_NAMES[worst].lower())
+        return name, name
+    (name1, now), (name2, then) = describe(first), describe(later)
     if now is None:
-        return "Not available."
+        return "Not available"
     if then is None or then == now:
-        return now + "."
-    return "%s, becoming %s later." % (now, then.lower())
+        return now
+    for text in ("%s. %s later" % (now, then), "%s. %s later" % (now, name2)):
+        if fits(text):
+            return text
+    return "%s, %s later" % (name1, name2.lower())
 
 
 def forecast_rows():
@@ -1538,11 +1589,11 @@ def draw_forecast_screen(pal):
     display.set_pen(pal["card"])
     display.rectangle(20, 62, 440, 44)
     display.set_pen(pal[colour])
-    display.text(message, 34, 76, 420, 2)
+    display.text(message, 34, 76, WIDTH, 2)
 
     if len(rows) < 2:
         display.set_pen(pal["muted"])
-        display.text("Waiting for an up to date forecast...", 34, 130, 415, 2)
+        display.text("Waiting for an up to date forecast...", 34, 130, LINE_W, 2)
         return
 
     half = max(1, len(rows) // 2)
@@ -1551,28 +1602,65 @@ def draw_forecast_screen(pal):
     sections = (("WIND", wind_words(first, later),
                  "Gusts to " + wind_text(max(gusts)) if gusts else ""),
                 ("SEA STATE", sea_words(first, later), ""),
-                ("WEATHER", weather_words(first, later), ""),
+                ("WEATHER", weather_words(first, later), weather_extra(first, later)),
                 ("VISIBILITY", visibility_words(first, later), ""))
     for i, (title, words, extra) in enumerate(sections):
         y = 112 + i * 78
         display.set_pen(pal["card"])
         display.rectangle(20, y, 440, 74)
         display.set_pen(pal["accent"])
-        display.text(title, 34, y + 6, 200, 2)
-        display.set_pen(pal["muted"])
+        display.text(title, 34, y + 10, WIDTH, 2)
         if extra:
-            display.text(extra, 446 - display.measure_text(extra, 2), y + 6, 440, 2)
+            display.set_pen(pal["muted"])
+            display.text(extra, 446 - display.measure_text(extra, 2), y + 10, WIDTH, 2)
         display.set_pen(pal["primary"])
-        display.text(words, 34, y + 26, 415, 2)
+        # A very long width stops the text ever wrapping onto a second line
+        display.text(words, 34, y + 42, WIDTH * 2, 2 if fits(words) else 1)
+
+
+def wrap_lines(text, scale, width):
+    lines, line = [], ""
+    for word in str(text).split():
+        trial = (line + " " + word) if line else word
+        if line and display.measure_text(trial, scale) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    return lines + [line] if line else lines
+
+
+def centred(text, x, w, y, scale):
+    """Draw text centred between x and x+w, wrapping onto more lines if needed."""
+    for i, line in enumerate(wrap_lines(text, scale, w - 8)):
+        line_w = display.measure_text(line, scale)
+        display.text(line, x + (w - line_w) // 2, y + i * (8 * scale + 2), WIDTH, scale)
+
+
+def centred_one(text, x, w, y, scale):
+    """As centred(), but shrinks the text rather than wrapping it."""
+    while scale > 1 and display.measure_text(text, scale) > w - 6:
+        scale -= 1
+    display.text(text, x + (w - display.measure_text(text, scale)) // 2, y, WIDTH, scale)
+
+
+def centred_parts(parts, x, w, y, gap=14):
+    """Centre several (text, pen, scale) pieces side by side as one group."""
+    widths = [display.measure_text(t, sc) for t, _, sc in parts]
+    px = x + (w - sum(widths) - gap * (len(parts) - 1)) // 2
+    for (text, pen, scale), width in zip(parts, widths):
+        display.set_pen(pen)
+        display.text(text, px, y, WIDTH, scale)
+        px += width + gap
 
 
 def draw_header_and_footer(pal, title, subtitle, sub_colour="muted"):
     display.set_pen(pal["primary"])
-    title_scale = 3 if display.measure_text(title, 3) <= 330 else 2
-    display.text(title, 20, 12, 330, title_scale)
+    title_scale = 3 if display.measure_text(title, 3) <= 370 else 2
+    display.text(title, 20, 12, 370, title_scale)
     display.set_pen(pal[sub_colour])
-    sub_scale = 2 if display.measure_text(subtitle, 2) <= 395 else 1
-    display.text(subtitle, 20, 38, 395, sub_scale)
+    sub_scale = 2 if display.measure_text(subtitle, 2) <= 415 else 1
+    display.text(subtitle, 20, 38, 415, sub_scale)
 
     # Local time, right-aligned
     now_str = epoch_to_uk_time_str(time.time()) if clock_valid() else "--:--"
@@ -1589,14 +1677,14 @@ def draw_header_and_footer(pal, title, subtitle, sub_colour="muted"):
     # Left 'Previous' Button Pill
     display.set_pen(pal["card_alt"])
     display.rectangle(10, 434, 140, 40)
-    display.set_pen(pal["accent"])
-    display.text("< Previous", 20, 446, 125, 2)
+    display.set_pen(pal["btn_prev"])
+    centred_one("< Previous", 10, 140, 446, 2)
 
     # Right 'Next' Button Pill
     display.set_pen(pal["card_alt"])
     display.rectangle(330, 434, 140, 40)
-    display.set_pen(pal["accent"])
-    display.text("Next >", 364, 446, 100, 2)
+    display.set_pen(pal["btn_next"])
+    centred_one("Next >", 330, 140, 446, 2)
 
     page_idx = state["page_idx"]
     page_name = PAGES[page_idx]
@@ -1612,23 +1700,18 @@ def draw_header_and_footer(pal, title, subtitle, sub_colour="muted"):
     display.text(page_name, lbl_x, 454, WIDTH, 2)
 
 
-def draw_24h_curve_card(x, y, w, h, title, primary_pts, pal, pred_pts=None):
+def draw_24h_curve_card(x, y, w, h, keys, primary_pts, pal, pred_pts=None):
     display.set_pen(pal["card"])
     display.rectangle(x, y, w, h)
 
-    display.set_pen(pal["muted"])
-    display.text(title, x + 14, y + 8, w - 28, 2)
-
-    if pred_pts is not None:
-        display.set_pen(pal["accent"])
-        display.rectangle(x + 258, y + 11, 12, 6)
-        display.set_pen(pal["primary"])
-        display.text("45180", x + 274, y + 8, 65, 2)
-
-        display.set_pen(pal["yellow"])
-        display.rectangle(x + 345, y + 11, 12, 6)
-        display.set_pen(pal["yellow"])
-        display.text("EXM", x + 361, y + 8, 65, 2)
+    # Colour keys, stacked at the top right: (label, pen name) for each line
+    left = x + w - 32 - max(display.measure_text(label, 2) for label, _ in keys)
+    for i, (label, pen) in enumerate(keys):
+        row = y + 6 + i * 18
+        display.set_pen(pal[pen])
+        display.rectangle(left, row + 3, 12, 6)
+        display.set_pen(pal["muted"])
+        display.text(label, left + 16, row, WIDTH, 2)
 
     # The right-hand edge is now; drop shifted readings that fall after it
     if clock_valid():
@@ -1645,7 +1728,7 @@ def draw_24h_curve_card(x, y, w, h, title, primary_pts, pal, pred_pts=None):
 
     if len(all_pts) < 2:
         display.set_pen(pal["primary"])
-        display.text("Waiting for 24h gauge readings...", x + 14, y + 68, w - 28, 2)
+        centred("Waiting for 24h gauge readings...", x, w, y + 68, 2)
         return
 
     all_vals = [p[1] for p in all_pts]
@@ -1659,7 +1742,7 @@ def draw_24h_curve_card(x, y, w, h, title, primary_pts, pal, pred_pts=None):
     max_ep = time.time() if clock_valid() else max(all_eps)
     span_ep = max(max_ep - min_ep, 900)
 
-    pad_l, pad_r, pad_t, pad_b = 64, 16, 32, 24
+    pad_l, pad_r, pad_t, pad_b = 64, 16, 48, 24
     plot_w = w - pad_l - pad_r
     plot_h = h - pad_t - pad_b
 
@@ -1711,43 +1794,26 @@ def draw_24h_curve_card(x, y, w, h, title, primary_pts, pal, pred_pts=None):
         display.circle(newest[1][0], newest[1][1], 5)
 
 
-def draw_tide_card(pal, heading, cd, colour, trend, is_slack, turns, source_age):
+def draw_tide_card(pal, cd, turns, source_age):
     display.set_pen(pal["card"])
-    display.rectangle(20, 62, 440, 174)
+    display.rectangle(20, 78, 440, 158)
 
-    display.set_pen(pal["muted"] if colour == pal["primary"] else colour)
-    display.text(heading, 34, 72, 230, 2)
+    key = tide_state()
     if cd is None:
         cd_str = "--.--m"
     else:
         cd_str = cd if isinstance(cd, str) else f"{cd:.2f}m"
-    display.set_pen(colour if colour == pal["yellow"] else pal["primary"])
-    display.text(cd_str, 34, 98, 240, 5)
-
     if source_age is None or source_age > MAX_EXTRAPOLATE_SECS:
         turns = (None, None)
-    pill_txt, pill_col, next_txt = format_nearest_tide_countdown(turns[0], turns[1], is_slack, pal)
-    display.set_pen(pal["purple_bg"] if is_slack else pal["card_alt"])
-    display.rectangle(244, 74, 200, 62)
-    display.set_pen(pill_col)
-    display.text(pill_txt, 256, 94, 184, 3)
+    countdown, time_txt = format_tide_countdown(turns[0], turns[1])
 
-    if is_slack:
-        display.set_pen(pal["purple_bg"])
-        display.rectangle(34, 156, 410, 28)
-        display.set_pen(pal["purple"])
-        display.text(f"SLACK (+/-20m) | {next_txt}", 42, 162, 396, 2)
-    else:
-        if trend == "FLOODING":
-            t_col = pal["accent"]
-        elif trend == "EBBING":
-            t_col = pal["amber"]
-        elif trend == "OLD DATA":
-            t_col = pal["alert"]
-        else:
-            t_col = pal["green"]
-        display.set_pen(t_col)
-        display.text(f"{trend}  |  {next_txt}", 34, 162, 415, 2)
+    display.set_pen(tide_pen(pal, key))
+    # Left: the height and what it is doing. Right: the closest HW or LW
+    centred_one("TIDE HEIGHT", 20, 190, 98, 2)
+    centred_one(cd_str, 20, 190, 130, 4)
+    centred_one(key, 20, 190, 190, 2)
+    centred_one(countdown, 210, 250, 118, 4)
+    centred_one(time_txt, 210, 250, 170, 4)
 
 
 def draw_reading_line(pal, prefix, station, time_shift=0):
@@ -1755,65 +1821,69 @@ def draw_reading_line(pal, prefix, station, time_shift=0):
     if age is None:
         display.set_pen(pal["muted"])
         note = "no readings" if station.latest_ep is None else "saved, clock not set"
-        display.text(f"{prefix}: {note}", 34, 194, 415, 2)
+        display.text(f"{prefix}: {note}", 20, 58, WIDTH, 2)
         return
     fresh = station.is_fresh()
     display.set_pen(pal["muted"] if fresh else pal["alert"])
     when = epoch_to_uk_time_str(station.latest_ep + time_shift)
     flag = "" if fresh else " OLD"
-    display.text(f"{prefix} @{when} ({age_str(age)} ago){flag}", 34, 194, 415, 2)
+    display.text(f"{prefix} @{when} ({age_str(age)} ago){flag}", 20, 58, WIDTH, 2)
+
+
+def gauge_line(station):
+    """Top line of a tide page, warning when the gauge is offline or too low."""
+    if station.status.startswith(("Wi-Fi", "Syncing")):
+        return station.status
+    if not station.is_fresh():
+        return station.label + " OFFLINE"
+    if station.is_cut():
+        return station.label + " LOW"
+    return station.status
 
 
 def draw_exmouth_screen(pal):
-    draw_header_and_footer(pal, "EXMOUTH MARINA", ex.status)
+    draw_header_and_footer(pal, "EXMOUTH MARINA TIDE", gauge_line(ex))
 
-    trend = ex.trend or "STEADY"
-    if ex.cd is not None and not ex.is_fresh():
-        trend = "OLD DATA"
-    draw_tide_card(pal, "CHART DATUM HEIGHT", ex.cd, pal["primary"],
-                   trend, is_ex_slack(), (ex.hw_epoch, ex.lw_epoch), ex.age_secs())
-    odn_str = f"ODN {ex.odn:.2f}m" if ex.odn is not None else "ODN"
-    draw_reading_line(pal, odn_str, ex)
+    draw_tide_card(pal, ex.cd, (ex.hw_epoch, ex.lw_epoch), ex.age_secs())
+    draw_reading_line(pal, "Gauge", ex)
 
-    draw_24h_curve_card(20, 248, 440, 166, "EXMOUTH 45127 CD CURVE (24H)",
+    draw_24h_curve_card(20, 248, 440, 176, (("Exmouth", "accent"),),
                         ex.hist_cd, pal, pred_pts=None)
 
 
 def draw_topsham_screen(pal):
     live_ok = tq.is_live()
     exm = topsham_predicted()
-    # With any 45180 data from the past 24h, the curve only uses Exmouth at or
-    # below the gauge minimum. All of it is shown if 45180 is completely offline.
+    # With any 45180 data from the past 24h, the curve only uses Exmouth where
+    # 45180 has flat-lined. All of it is shown if 45180 is completely offline.
     age = tq.age_secs()
     stored = tq.latest_ep is not None and (age is None or age <= 24 * 3600)
-    pred = [pt for pt in exm if not tq.usable(pt[1])] if stored else exm
-
-    if live_ok:
-        subtitle = "Blue: 45180  Yellow: Exmouth"
-    elif tq.is_fresh():
-        subtitle = "45180 LOW: Exmouth +25m"
+    if stored:      # Yellow line wherever 45180 has stopped following the tide
+        tail = tq.latest_ep in tq.cut
+        pred = [pt for pt in exm
+                if (tail and pt[0] > tq.latest_ep)
+                or any(abs(pt[0] - t) <= 480 for t in tq.cut)]
     else:
-        subtitle = "45180 OFFLINE: Exmouth +25m"
-    draw_header_and_footer(pal, "TOPSHAM QUAY", subtitle)
+        pred = exm
+
+    draw_header_and_footer(pal, "TOPSHAM QUAY TIDE", gauge_line(tq))
 
     source = tq if live_ok else ex
-    trend = topsham_trend() if source.is_fresh() or source.cd is None else "OLD DATA"
     if live_ok:
-        heading, cd, colour = "45180 LIVE HEIGHT (CD)", tq.cd, pal["accent"]
+        cd = tq.cd
     else:
-        heading, colour = "FROM EXMOUTH (CD)", pal["yellow"]
         cd = exm[-1][1] if exm else None
-        if tq.is_fresh() and (cd is None or tq.usable(cd)):
-            cd = "<=%.2fm" % TOPSHAM_MIN_CD    # 45180 says it is at minimum
-    draw_tide_card(pal, heading, cd, colour, trend, is_tq_slack(),
-                   topsham_turning_points(), source.age_secs())
+        if tq.is_fresh() and tq.is_cut():
+            if cd is None or cd > tq.cd:
+                cd = "<=%.2fm" % tq.cd    # 45180 says it is at least this low
+    draw_tide_card(pal, cd, topsham_turning_points(), source.age_secs())
 
     if live_ok:
-        draw_reading_line(pal, f"ODN {tq.odn:.2f}m", tq)
+        draw_reading_line(pal, "Gauge", tq)
     else:
-        draw_reading_line(pal, "Exm+25m", ex, TOPSHAM_LAG_MINS * 60)
+        draw_reading_line(pal, "Exmouth +25 min", ex, TOPSHAM_LAG_MINS * 60)
 
-    draw_24h_curve_card(20, 248, 440, 166, "TOPSHAM 24H CURVE",
+    draw_24h_curve_card(20, 248, 440, 176, (("Topsham", "accent"), ("Exmouth", "yellow")),
                         tq.hist_cd, pal, pred_pts=pred)
 
 
@@ -1837,25 +1907,25 @@ def draw_weather_screen(pal):
     display.rectangle(20, 62, 215, 86)
     display.rectangle(245, 62, 215, 86)
     display.set_pen(pal["muted"])
-    display.text("AIR TEMP & SKY", 32, 70, 200, 2)
-    display.text("CABIN TEMP & RH", 257, 70, 200, 2)
+    centred_one("AIR TEMP & SKY", 20, 215, 70, 2)
+    centred_one("CABIN TEMP & RH", 245, 215, 70, 2)
 
     temp = state["temp_c"]
     temp_str = f"{temp:.1f}\u00b0C" if temp is not None else "--.-\u00b0C"
     display.set_pen(pal["primary"])
-    display.text(temp_str, 32, 92, 200, 4)
+    centred_one(temp_str, 20, 215, 92, 4)
     in_temp, in_hum = state["in_temp"], state["in_hum"]
-    display.text(f"{in_temp:.1f}\u00b0C" if in_temp is not None else "--.-\u00b0C", 257, 92, 200, 4)
+    centred_one(f"{in_temp:.1f}\u00b0C" if in_temp is not None else "--.-\u00b0C", 245, 215, 92, 4)
     display.set_pen(pal["accent"])
-    display.text(state["weather_desc"], 32, 128, 200, 2)
-    display.text(f"{in_hum:.0f}% RH" if in_hum is not None else "No sensor", 257, 128, 200, 2)
+    centred_one(state["weather_desc"], 20, 215, 128, 2)
+    centred_one(f"{in_hum:.0f}% RH" if in_hum is not None else "No sensor", 245, 215, 128, 2)
 
     display.set_pen(pal["card"])
     display.rectangle(20, 156, 215, 104)
     display.rectangle(245, 156, 215, 104)
     display.set_pen(pal["muted"])
-    display.text("WIND", 32, 164, 200, 2)
-    display.text("SUNRISE & SUNSET", 257, 164, 200, 2)
+    centred_one("WIND", 20, 215, 164, 2)
+    centred_one("SUNRISE & SUNSET", 245, 215, 164, 2)
 
     w_kts = state["wind_kts"]
     g_kts = state["gust_kts"]
@@ -1866,24 +1936,22 @@ def draw_weather_screen(pal):
         if state["wind_unit"] == "Bft":
             main = "Force %d" % beaufort(w_kts)
         display.set_pen(pal["primary"])
-        display.text(f"{c_dir} {main}", 32, 188, 200, 3 if len(c_dir + main) < 11 else 2)
+        centred_one(f"{c_dir} {main}", 20, 215, 188, 3)
         display.set_pen(pal["amber"])
-        display.text(f"Gusts {gust}", 32, 220, 200, 2)
+        centred_one(f"Gusts {gust}", 20, 215, 220, 2)
         seen = rows[0][5] if rows else None
         vis = "--" if seen is None else VIS_NAMES[visibility_class(seen)].replace("Very ", "V.")
-        display.text(f"F{beaufort(w_kts)}  Vis {vis}", 32, 240, 200, 2)
+        centred_one(f"F{beaufort(w_kts)}  Vis {vis}", 20, 215, 240, 2)
     else:
         display.set_pen(pal["muted"])
-        display.text("Waiting...", 32, 192, 200, 3)
+        centred_one("Waiting...", 20, 215, 192, 3)
 
     rise, sunset = sun_times(time.time()) if clock_valid() else (None, None)
     for label, ep, y in (("Rise", rise, 190), ("Set", sunset, 228)):
-        display.set_pen(pal["muted"])
-        display.text(label, 257, y + 4, 50, 2)
         text = "--:--" if ep is None else epoch_to_uk_time_str(ep)
-        display.set_pen(pal["yellow"] if label == "Rise" else pal["amber"])
         scale = 3 if display.measure_text(text, 3) <= 145 else 2
-        display.text(text, 308, y, 150, scale)
+        pen = pal["yellow"] if label == "Rise" else pal["amber"]
+        centred_parts(((label, pal["muted"], 2), (text, pen, scale)), 245, 215, y)
 
     draw_barometer_card(20, 268, 440, 156, pal)
 
@@ -1938,9 +2006,6 @@ def pressure_tendency(pts):
 def draw_barometer_card(x, y, w, h, pal):
     display.set_pen(pal["card"])
     display.rectangle(x, y, w, h)
-    display.set_pen(pal["muted"])
-    display.text("BAROMETER 24H", x + 14, y + 8, 200, 2)
-
     est = state["baro"]
     cabin = state["cabin_baro"]
     live = cabin_pressure()
@@ -1948,21 +2013,20 @@ def draw_barometer_card(x, y, w, h, pal):
         cabin = cabin + [[time.time(), live]]
 
     pres = state["pressure"]
-    display.set_pen(pal["yellow"])
-    display.text("Est " + (f"{pres:.1f}" if pres is not None else "--"), x + 14, y + 28, 200, 2)
-    display.set_pen(pal["accent"])
-    display.text("Cabin " + (f"{live:.1f}" if live is not None else "--"), x + 210, y + 28, 200, 2)
-
+    heading = [("BAROMETER 24H", pal["muted"], 2)]
     if len(est) >= 4:
         words = pressure_tendency(est)
         falling_fast = "alling" in words and est[-4][1] - est[-1][1] > 1.5
-        display.set_pen(pal["amber"] if falling_fast else pal["primary"])
-        display.text(words, x + w - 14 - display.measure_text(words, 2), y + 8, w, 2)
+        heading.append((words, pal["amber"] if falling_fast else pal["primary"], 2))
+    centred_parts(heading, x, w, y + 8)
+    centred_parts((("Est " + (f"{pres:.1f}" if pres is not None else "--"), pal["yellow"], 2),
+                   ("Cabin " + (f"{live:.1f}" if live is not None else "--"), pal["accent"], 2)),
+                  x, w, y + 28, 40)
 
     ends = [series[-1][0] for series in (est, cabin) if series]
     if not ends:
         display.set_pen(pal["muted"])
-        display.text("Waiting for pressure history...", x + 14, y + 80, w - 28, 2)
+        centred("Waiting for pressure history...", x, w, y + 80, 2)
         return
     end = max(ends)
     start = end - 24 * 3600
@@ -2031,11 +2095,11 @@ def draw_sensors_screen(pal):
         pitch = state["pitch"] - level_pitch
         yaw = state["gyro"][2] - level_yaw
         rows = (("Heel/Roll", heel, 45, heel_text, heel_colour),
-                ("Pitch", pitch, 45, f"{pitch:+.1f}\u00b0", "green"),
-                ("Yaw /s", yaw, 45, f"{yaw:+.1f}", "green"),
-                ("Move X", mx, 0.5, f"{mx:+.2f}g", "green"),
-                ("Move Y", my, 0.5, f"{my:+.2f}g", "green"),
-                ("Move Z", mz, 0.5, f"{mz:+.2f}g", "green"))
+                ("Pitch", pitch, 45, f"{pitch:+.1f}\u00b0", "yellow"),
+                ("Yaw /s", yaw, 45, f"{yaw:+.1f}", "yellow"),
+                ("Move X", mx, 0.5, f"{mx:+.2f}g", "yellow"),
+                ("Move Y", my, 0.5, f"{my:+.2f}g", "yellow"),
+                ("Move Z", mz, 0.5, f"{mz:+.2f}g", "yellow"))
         bar_x, bar_w = 148, 180
         center = bar_x + bar_w // 2
         for i, (label, value, limit, text, colour) in enumerate(rows):
@@ -2057,9 +2121,8 @@ def draw_sensors_screen(pal):
     mode = "NIGHT MODE" if state["night_mode"] else "DAY MODE"
     lines = [f"{mode} | Backlight {int(state['backlight'] * 100)}%"]
     if state["lux"] is not None:
-        base = state["prox_base"] or 0
         lines.append(f"Light: {state['lux']:.1f} lux")
-        lines.append(f"Prox: {state['prox']}  (wakes at {base + PROX_WAKE_DELTA:.0f})")
+        lines.append(f"Prox: {state['prox']}")
     else:
         lines.append("Light sensor not detected")
     if lsm is not None:
@@ -2067,7 +2130,7 @@ def draw_sensors_screen(pal):
         gx, gy, gz = state["gyro"]
         lines.append(f"G: {ax:+.2f}, {ay:+.2f}, {az:+.2f}")
         lines.append(f"Gyro: {gx:+.0f}, {gy:+.0f}, {gz:+.0f} deg/s")
-    lines.append(f"Rear LEDs: {'ON' if state['leds_on'] else 'OFF'} (pad Y)")
+    lines.append(f"Rear LEDs: {led_percent()}% (pad Y)")
     lines.append("SD card: OK" if sd_ok else "No SD: using internal memory")
 
     display.set_pen(pal["muted"])
@@ -2095,6 +2158,7 @@ def render_ui():
     else:
         draw_sensors_screen(pal)
 
+    set_tide_leds()      # Keep the LEDs matched to what is on screen
     presto.update()
 
 
@@ -2134,7 +2198,6 @@ def run_next_job():
         state["syncing"] = bool(jobs)
         if not jobs:
             save_cache()
-    refresh_slack_flags()
     set_tide_leds()
     render_ui()
 
@@ -2191,8 +2254,7 @@ def main():
             touch.poll()
             now = time.ticks_ms()
 
-            if poll_proximity_wave(now):
-                render_ui()
+            poll_light()
 
             if poll_pad(now):
                 render_ui()
@@ -2226,7 +2288,6 @@ def main():
                 read_sensor_stick()
                 log_cabin()
                 update_night_and_backlight(now)
-                refresh_slack_flags()
                 render_ui()
 
             # After a power cut Wi-Fi may be slow: retry every minute for the time
