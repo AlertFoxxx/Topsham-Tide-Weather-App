@@ -1,4 +1,4 @@
-# Topsham Weather & Tides
+# Topsham Tides & Weather
 
 A tide and weather display for sailors on the Exe Estuary, written in MicroPython for the Pimoroni Presto.
 
@@ -6,7 +6,7 @@ A tide and weather display for sailors on the Exe Estuary, written in MicroPytho
 
 ## Hardware
 
-- Pimoroni Presto (480 x 480 touchscreen)
+- [Pimoroni Presto](https://shop.pimoroni.com/products/presto) (480 x 480 touchscreen)
 
 Optional extras from the Presto Starter Kit (the app runs without them):
 
@@ -16,13 +16,13 @@ Optional extras from the Presto Starter Kit (the app runs without them):
 
 ## Setup
 
-1. Install Pimoroni's Presto MicroPython firmware.
+1. Install the Presto MicroPython firmware from [pimoroni/presto](https://github.com/pimoroni/presto).
 2. Put your Wi-Fi details in `secrets.py` on the Presto:
    ```python
    WIFI_SSID = "your network"
    WIFI_PASSWORD = "your password"
    ```
-3. Copy `topsham_weather_tides.py` to the Presto.
+3. Copy `topsham_tides_weather.py` to the Presto.
 4. Run it from the launcher or Thonny. To start it at power-on, save it as `main.py`.
 
 ## Pages
