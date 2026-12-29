@@ -16,9 +16,13 @@ Simulated with sample data, not photographed from a Presto.
 |---|---|
 | ![Weather page](screen_weather.png) | ![Forecast page](screen_forecast.png) |
 
-| Water Quality | Sensors |
+| Water Quality | Boat |
 |---|---|
-| ![Water Quality page](screen_water.png) | ![Sensors page](screen_sensors.png) |
+| ![Water Quality page](screen_water.png) | ![Boat page](screen_boat.png) |
+
+| Wind | Sensors |
+|---|---|
+| ![Wind page](screen_wind.png) | ![Sensors page](screen_sensors.png) |
 
 ## Hardware
 
@@ -57,8 +61,9 @@ Optional extras from the Presto Starter Kit (the app runs without them):
 | Weather | Air and cabin temperature, wind, sunrise/sunset, 24h barometer |
 | Forecast | Next 24h off Exmouth: wind, sea state, weather, visibility |
 | Water Quality | South West Water storm overflow alerts near the estuary |
+| Boat | A 3D Sadler 25 Mk III that heels and pitches with the sensor stick |
+| Wind | Wind speed, direction, gusts, force and visibility, with a wind barb |
 | Sensors | Heel, pitch, yaw, movement and device status |
-| Boat | A 3D sailing boat that heels and pitches with the sensor stick |
 
 The forecast page is the app's own estimate. It is not the Met Office Shipping or Inshore Waters Forecast.
 
@@ -78,7 +83,9 @@ It names the strongest force expected. The time shown is when force 8 is first r
 
 ## Controls
 
-**Touch:** swipe, or tap **< Previous** / **Next >**, to change page. Tap the wind box to change units. Tap **CALIBRATE** on the Sensors or Boat page to zero the motion readings. At night, the first touch only wakes the screen.
+**Touch:** swipe, or tap **< Previous** / **Next >**, to change page. Tap the wind box (Weather page) or either box on the Wind page to change units. Tap **CALIBRATE** on the Boat or Sensors page to zero the motion readings. At night, the first touch only wakes the screen.
+
+If the joypad stops answering after a communication error, the app retries every 2 seconds and reports it in Thonny. A short press made while the app is downloading can still be missed.
 
 **Qw/ST Pad:**
 
@@ -95,12 +102,27 @@ It names the strongest force expected. The time shown is when force 8 is first r
 
 ![Boat page](screen_boat.png)
 
-The boat is seen from astern, a little to starboard. Starboard topsides are green and port red. It updates about four times a second.
+The model is a Sadler 25 Mk III with twin bilge keels and sail number 273, seen from astern, a little to starboard. Starboard topsides are green and port red (not the boat's own colours).
+
+It uses 7.42 m length, 2.67 m beam, 0.91 m draft and 12.10 m air draft. The hull lines, coachroof and sail shapes are estimates, so it is a likeness, not a scale drawing. It updates about four times a second.
 
 - Fix the Presto where it will stay, then tap **CALIBRATE** with the boat level.
 - Heel and pitch come from gravity, so waves and sharp turns make the boat jump a little.
 - If Port and Starboard are reversed, change `HEEL_SIGN`; if bow up and down are reversed, change `PITCH_SIGN`. Both pages follow these.
+- Heel and pitch are shown to the nearest 0.5°; level reads 0.0° in yellow. The Sensors page does the same.
 - The model stops at 60° of heel and 40° of pitch; the figures carry on.
+
+## The Wind page
+
+![Wind page](screen_wind.png)
+
+The top box repeats the Weather page's wind box. Below it is a wind barb on a compass:
+
+- The line points to where the wind is coming **from**.
+- The feathers show speed, rounded to the nearest 5 knots: short line 5, long line 10, filled flag 50. Add them up.
+- A double circle means calm (under 2.5 knots).
+- The barb always uses knots, whichever units you pick for the figures.
+- Feathers sit clockwise of the line, the northern hemisphere convention ([US National Weather Service guide](https://www.weather.gov/hfo/windbarbinfo)).
 
 ## Reading the tide pages
 
@@ -177,6 +199,7 @@ These are near the top of the script.
 | `TOPSHAM_LAG_MINS` | 25 | Delay from Exmouth to Topsham |
 | `EXMOUTH_CD_OFFSET` | 1.83 | Converts the Exmouth gauge to Chart Datum (m) |
 | `TOPSHAM_CD_OFFSET` | 1.75 | Converts the Topsham gauge to Chart Datum (m) |
+| `SAIL_NUMBER` | "273" | Number on the model's mainsail |
 | `HEEL_SIGN` | -1 | Which way round Port and Starboard read |
 | `PITCH_SIGN` | 1 | Which way round bow up and down read |
 | `BOAT_INTERVAL_MS` | 250 | How often the boat is redrawn (ms) |
