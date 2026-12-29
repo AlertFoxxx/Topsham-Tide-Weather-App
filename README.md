@@ -58,6 +58,7 @@ Optional extras from the Presto Starter Kit (the app runs without them):
 | Forecast | Next 24h off Exmouth: wind, sea state, weather, visibility |
 | Water Quality | South West Water storm overflow alerts near the estuary |
 | Sensors | Heel, pitch, yaw, movement and device status |
+| Boat | A 3D sailing boat that heels and pitches with the sensor stick |
 
 The forecast page is the app's own estimate. It is not the Met Office Shipping or Inshore Waters Forecast.
 
@@ -77,7 +78,7 @@ It names the strongest force expected. The time shown is when force 8 is first r
 
 ## Controls
 
-**Touch:** swipe, or tap **< Previous** / **Next >**, to change page. Tap the wind box to change units. Tap **CALIBRATE** on the Sensors page to zero the motion readings. At night, the first touch only wakes the screen.
+**Touch:** swipe, or tap **< Previous** / **Next >**, to change page. Tap the wind box to change units. Tap **CALIBRATE** on the Sensors or Boat page to zero the motion readings. At night, the first touch only wakes the screen.
 
 **Qw/ST Pad:**
 
@@ -90,9 +91,20 @@ It names the strongest force expected. The time shown is when force 8 is first r
 | X | Wind units (kt, mph, kph, Beaufort) |
 | Y | Rear LEDs on / off |
 
+## The Boat page
+
+![Boat page](screen_boat.png)
+
+The boat is seen from astern, a little to starboard. Starboard topsides are green and port red. It updates about four times a second.
+
+- Fix the Presto where it will stay, then tap **CALIBRATE** with the boat level.
+- Heel and pitch come from gravity, so waves and sharp turns make the boat jump a little.
+- If Port and Starboard are reversed, change `HEEL_SIGN`; if bow up and down are reversed, change `PITCH_SIGN`. Both pages follow these.
+- The model stops at 60° of heel and 40° of pitch; the figures carry on.
+
 ## Reading the tide pages
 
-Every page has two lines under its title: the first says where the data comes from, the second how current it is. On the Topsham page, **45127 +25m** means Exmouth readings are being used, shifted by 25 minutes.
+Every page has two lines under its title: the first says where the data comes from, the second how current it is. On the Topsham page, **45127 +25m** means Exmouth readings are being used, shifted by 25 minutes. If data is out of date, the second line ends in **Old** and turns red.
 
 The tide box is headed **FLOODING TIDE**, **EBBING TIDE** or **SLACK TIDE**, above the current height.
 
@@ -106,17 +118,18 @@ The text in the tide box and the rear LEDs share a colour:
 | Ebbing | Falling | Orange |
 | Slack | Within 3 cm over the last 30 minutes | Purple |
 | No trend | Not enough readings | Grey |
-| Old data | Reading is out of date | Red |
+
+When a reading is out of date, the box keeps the last heading and colour, the height turns grey and the LEDs turn red.
 
 In night mode everything is red.
 
 - **HW / LW times** are the app's own estimates, not tide table predictions.
 - **The graph's height labels** match the HW and LW figures in the tide box.
-- **The right of the tide box** shows springs/neaps, then the closest high or low water and the one after it. Each has the time to go (**-**) or since (**+**), then its height and clock time.
+- **The right of the tide box** shows springs/neaps, then the closest high or low water and the one after it, with **HW** always on top. Each has the time to go (**-**) or since (**+**), then its height and clock time.
 - **HW / LW heights:** a plain figure was seen on the gauge. **~** marks an estimate: the last high or low water seen, adjusted towards springs or neaps. Wind, pressure and river flow can move the real height by several tenths of a metre.
 - **SPRINGS / NEAPS** counts days to or from the nearest one, worked out from the Moon. **-2d** means two days away and **+2d** two days ago. It assumes spring tides come 1.5 days after new and full Moon.
-- **OLD** means the latest reading is more than 45 minutes old. Gauge data does not always arrive every 15 minutes.
-- **OFFLINE** means the gauge has no recent reading.
+- **Old** means the latest reading is more than 45 minutes old. Gauge data does not always arrive every 15 minutes.
+- **OFFLINE** means the named gauge has no recent reading.
 
 ## When the Topsham gauge "bottoms out"
 
@@ -126,7 +139,7 @@ Near low water the Topsham gauge (45180) can stop following the tide and hold on
 - the level is no higher than 3.5 m, and
 - Exmouth is still moving, or sits clearly above or below that level.
 
-The page then shows **LOW** and estimates Topsham from Exmouth, 25 minutes later. The estimate is drawn in yellow on the graph.
+The page then shows **45127 +25m** and estimates Topsham from Exmouth, 25 minutes later. The estimate is drawn in yellow on the graph.
 
 Limits:
 
@@ -164,13 +177,30 @@ These are near the top of the script.
 | `TOPSHAM_LAG_MINS` | 25 | Delay from Exmouth to Topsham |
 | `EXMOUTH_CD_OFFSET` | 1.83 | Converts the Exmouth gauge to Chart Datum (m) |
 | `TOPSHAM_CD_OFFSET` | 1.75 | Converts the Topsham gauge to Chart Datum (m) |
+| `HEEL_SIGN` | -1 | Which way round Port and Starboard read |
+| `PITCH_SIGN` | 1 | Which way round bow up and down read |
+| `BOAT_INTERVAL_MS` | 250 | How often the boat is redrawn (ms) |
 | `CABIN_PRES_OFFSET` | 0.0 | Pressure sensor calibration (hPa) |
 | `UPDATE_INTERVAL_MS` | 15 minutes | How often online data is checked |
 | `INSHORE_INTERVAL_SECS` | 1 hour | How often the inshore forecast is fetched |
 | `NIGHT_LUX_ON` / `NIGHT_LUX_OFF` | 0.2 / 1.0 | Light levels for night mode |
 | `MIN_BACKLIGHT` | 0.15 | Lowest daytime brightness |
 
-The Chart Datum offsets come from reports quoting Admiralty Tide Tables. They have not been checked against the tables directly.
+## Chart Datum and Ordnance Datum
+
+- **Ordnance Datum Newlyn (ODN)** is mean sea level measured at Newlyn, Cornwall, from 1915 to 1921. It is the national zero for land heights on mainland Britain, such as those on Ordnance Survey maps.
+- **Chart Datum (CD)** is the zero for charted depths and tide tables. It is set locally, at about the lowest astronomical tide, so it is nearly always below ODN and the gap differs from place to place.
+
+The Environment Agency gauges report levels relative to Ordnance Datum, so the app adds an offset to give heights above Chart Datum. At Exmouth, `height above CD = height above ODN + 1.83 m`.
+
+### Where the offsets come from
+
+| Gauge | Offset | Source |
+|---|---|---|
+| Exmouth | 1.83 m | AECOM for East Devon District Council, [*Exmouth Beach Management Plan Update: Coastal Processes Report*](https://swfloodandcoastal.org.uk/wp-content/uploads/2026/05/2025-Exmouth-BMP-Appendix-E-Coastal-Processes.pdf) (March 2024), Table 2-1, quoting Admiralty TotalTide (2023) |
+| Topsham | 1.75 m | Admiralty Chart 2290, [*River Exe and Approaches including Exeter Canal* (extract)](https://www.exmouthgigclub.com/wp-content/uploads/2020/10/2290-0-1.pdf), table *Tidal Levels referred to Datum of Soundings*: Topsham is 1.75 m below Ordnance Datum (Newlyn) |
+
+The chart extract is an older copy hosted by Exmouth Gig Club, so check a current, corrected chart before relying on it. Other coastal monitoring reports are listed by the [National Network of Regional Coastal Monitoring Programmes](https://coastalmonitoring.org/reports/admin/index.php).
 
 ## Data sources
 
