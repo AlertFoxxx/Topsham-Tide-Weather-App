@@ -49,8 +49,9 @@ Optional extras from the Presto Starter Kit (the app runs without them):
    WIFI_PASSWORD = "password"
    ```
    The app scans and joins the first saved network in range. Only 2.4 GHz networks work, and hidden networks are not found. With no `WIFI_NETWORKS`, it uses `WIFI_SSID`.
-3. Copy `topsham_tides_weather.py` to the Presto.
-4. Run it from the launcher or [Thonny, Python IDE for beginners](https://thonny.org/). To start it at power-on, save it as `main.py`.
+3. Create a folder called `lib` on the Presto, if there isn't one, and copy `config.py` into it.
+4. Copy `topsham_tides_weather.py` to the Presto. To start it at power-on, save it as `main.py`.
+5. Run it from [Thonny, Python IDE for beginners](https://thonny.org/) or the launcher. `ImportError: no module named 'config'` means step 3 was missed.
 
 ## Pages
 
@@ -104,7 +105,7 @@ If the joypad stops answering after a communication error, the app retries every
 
 The model is a Sadler 25 Mk III with twin bilge keels and sail number 273, seen from astern, a little to starboard. Starboard topsides are green and port red (not the boat's own colours).
 
-It uses 7.42 m length, 2.67 m beam, 0.91 m draft and 12.10 m air draft. The hull lines, coachroof and sail shapes are estimates, so it is a likeness, not a scale drawing. It updates about four times a second.
+It uses 7.42 m length, 2.67 m beam, 0.91 m draft and 12.10 m air draft. The hull lines, coachroof and sail shapes are estimates, so it is a likeness, not a scale drawing. Between full page refreshes (every 2 seconds) only the boat card is redrawn, which is quicker.
 
 - Fix the Presto where it will stay, then tap **CALIBRATE** with the boat level.
 - Heel and pitch come from gravity, so waves and sharp turns make the boat jump a little.
@@ -192,7 +193,7 @@ Starting the app or pressing **A** fetches everything.
 
 ## Settings you can change
 
-These are near the top of the script.
+These are in `config.py`, in the Presto's `lib` folder.
 
 | Setting | Default | Purpose |
 |---|---|---|
@@ -202,8 +203,10 @@ These are near the top of the script.
 | `SAIL_NUMBER` | "273" | Number on the model's mainsail |
 | `HEEL_SIGN` | -1 | Which way round Port and Starboard read |
 | `PITCH_SIGN` | 1 | Which way round bow up and down read |
-| `BOAT_INTERVAL_MS` | 250 | How often the boat is redrawn (ms) |
+| `BOAT_INTERVAL_MS` | 150 | Shortest time between boat redraws (ms) |
+| `BOAT_PARTIAL_UPDATE` | True | Send only the boat card to the screen; set False if the picture tears |
 | `CABIN_PRES_OFFSET` | 0.0 | Pressure sensor calibration (hPa) |
+| `EA_HTTPS_TIMEOUT_SECS` | 4 | Seconds to wait for the gauge's `https` connection before trying `http` |
 | `UPDATE_INTERVAL_MS` | 15 minutes | How often online data is checked |
 | `INSHORE_INTERVAL_SECS` | 1 hour | How often the inshore forecast is fetched |
 | `NIGHT_LUX_ON` / `NIGHT_LUX_OFF` | 0.2 / 1.0 | Light levels for night mode |
