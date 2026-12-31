@@ -49,9 +49,9 @@ Optional extras from the Presto Starter Kit (the app runs without them):
    WIFI_PASSWORD = "password"
    ```
    The app scans and joins the first saved network in range. Only 2.4 GHz networks work, and hidden networks are not found. With no `WIFI_NETWORKS`, it uses `WIFI_SSID`.
-3. Create a folder called `lib` on the Presto, if there isn't one, and copy `config.py` into it.
+3. Create a folder called `lib` on the Presto, if there isn't one, and copy `config.py` and `storage.py` into it.
 4. Copy `topsham_tides_weather.py` to the Presto. To start it at power-on, save it as `main.py`.
-5. Run it from [Thonny, Python IDE for beginners](https://thonny.org/) or the launcher. `ImportError: no module named 'config'` means step 3 was missed.
+5. Run it from [Thonny, Python IDE for beginners](https://thonny.org/) or the launcher. `ImportError: no module named 'config'` (or `'storage'`) means step 3 was missed.
 
 ## Pages
 
@@ -127,7 +127,7 @@ The top box repeats the Weather page's wind box. Below it is a wind barb on a co
 
 ## Reading the tide pages
 
-Every page has two lines under its title: the first says where the data comes from, the second how current it is. On the Topsham page, **45127 +25m** means Exmouth readings are being used, shifted by 25 minutes. If data is out of date, the second line ends in **Old** and turns red.
+Every page has two lines under its title: the first says where the data comes from, the second how current it is. On the Topsham page, **45127 +25m** means Exmouth readings are being used, shifted by 25 minutes. If data is out of date, the second line ends in **Old** and turns red. Until the Presto has the time from the internet, the tide box says **Clock not set** and shows HW and LW as dashes. A sensor that stops answering is shown as **Not responding** on the Sensors page, and its readings are blanked and not logged.
 
 The tide box is headed **FLOODING TIDE**, **EBBING TIDE** or **SLACK TIDE**, above the current height.
 
@@ -147,6 +147,7 @@ When a reading is out of date, the box keeps the last heading and colour, the he
 In night mode everything is red.
 
 - **HW / LW times** are the app's own estimates, not tide table predictions.
+- **Topsham high water** is the gauge's own measurement once it has seen that tide. Before then it is Exmouth's high water plus `18.6 - 4.8 x range` minutes, where range is the rise in metres of the latest complete flood (2026 gauge data). Without a usable range, and for low water and the graph, it is Exmouth plus 25 minutes. Times for tides still to come are typically within about 10 minutes, and 9 in 10 within about 20.
 - **The graph's height labels** match the HW and LW figures in the tide box.
 - **The right of the tide box** shows springs/neaps, then the closest high or low water and the one after it, with **HW** always on top. Each has the time to go (**-**) or since (**+**), then its height and clock time.
 - **HW / LW heights:** a plain figure was seen on the gauge. **~** marks an estimate: the last high or low water seen, adjusted towards springs or neaps. Wind, pressure and river flow can move the real height by several tenths of a metre.
@@ -197,7 +198,8 @@ These are in `config.py`, in the Presto's `lib` folder.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `TOPSHAM_LAG_MINS` | 25 | Delay from Exmouth to Topsham |
+| `TOPSHAM_LAG_MINS` | 25 | Delay from Exmouth to Topsham: low water, graph and fallback |
+| `HW_LAG_BASE_MIN` / `HW_LAG_PER_M` | 18.585 / 4.767 | Topsham high-water delay formula |
 | `EXMOUTH_CD_OFFSET` | 1.83 | Converts the Exmouth gauge to Chart Datum (m) |
 | `TOPSHAM_CD_OFFSET` | 1.75 | Converts the Topsham gauge to Chart Datum (m) |
 | `SAIL_NUMBER` | "273" | Number on the model's mainsail |

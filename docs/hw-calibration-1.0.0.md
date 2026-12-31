@@ -13,5 +13,16 @@
 ## Limits
 One year of data; no independent year tested. Covers high water only. Not for navigation.
 
+## Low water (31 December 2026)
+The Topsham gauge never drops below about 0.90 m mAOD, so Topsham low water cannot be measured from it. The lag behind Exmouth on a falling tide depends on whether the 0.09 m height difference seen at high water is allowed for (levels mAOD):
+
+| Exmouth level | Same level at both | Topsham level 0.09 m higher |
+|---|---|---|
+| 1.5 m | 12.5 min | 1.2 min |
+| 1.2 m | 17.5 min | 5.9 min |
+| 1.0 m | 21.8 min | 10.8 min |
+
+The value at low water cannot be determined from this data.
+
 ## Status
-Not yet in the app.
+High-water formula added in app 1.1.0; ran on the Presto on 31 December 2026.
