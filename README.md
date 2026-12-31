@@ -49,9 +49,9 @@ Optional extras from the Presto Starter Kit (the app runs without them):
    WIFI_PASSWORD = "password"
    ```
    The app scans and joins the first saved network in range. Only 2.4 GHz networks work, and hidden networks are not found. With no `WIFI_NETWORKS`, it uses `WIFI_SSID`.
-3. Create a folder called `lib` on the Presto, if there isn't one, and copy `config.py` and `storage.py` into it.
+3. Create a folder called `lib` on the Presto, if there isn't one, and copy `config.py`, `storage.py` and `tides.py` into it.
 4. Copy `topsham_tides_weather.py` to the Presto. To start it at power-on, save it as `main.py`.
-5. Run it from [Thonny, Python IDE for beginners](https://thonny.org/) or the launcher. `ImportError: no module named 'config'` (or `'storage'`) means step 3 was missed.
+5. Run it from [Thonny, Python IDE for beginners](https://thonny.org/) or the launcher. `ImportError: no module named 'config'` (or `'storage'` or `'tides'`) means step 3 was missed.
 
 ## Pages
 

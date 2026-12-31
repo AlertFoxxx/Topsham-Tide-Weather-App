@@ -1,7 +1,7 @@
 # ICON monitoring
 # NAME Topsham Tides & Weather
 # DESC Tides & Weather App for Topsham on the Exe Estuary
-# Version 1.1.3
+# Version 1.1.4
 
 from presto import Presto
 
@@ -58,6 +58,8 @@ except ImportError:
 # --- SETTINGS ---
 from config import *     # lib/config.py: fixed values only
 import storage           # lib/storage.py
+import tides             # lib/tides.py: tide calculations
+from tides import find_cutoffs, find_turning_points, gauge_trend, spring_neap_text
 from storage import append_lines, iso_to_epoch, mount_sd, utc_str
 
 # Some MicroPython builds count time from 2000 instead of 1970
@@ -248,111 +250,16 @@ WMO_CODES = {
 }
 
 
-def shifted(ep, secs):
-    return None if ep is None else ep + secs
-
-
-def find_cutoffs(chron):
-    """Times when 45180 sat at low water while the tide carried on without it.
-
-    There is no fixed minimum: the level it sticks at can differ from tide to
-    tide, so a flat line is spotted by comparing with Exmouth.
-    """
-    cut = set()
-    exm = topsham_predicted()
-    for i in range(len(chron) - FLAT_READINGS + 1):
-        window = chron[i:i + FLAT_READINGS]
-        levels = [cd for _, cd in window]
-        level = max(levels)
-        if (level - min(levels) > FLAT_SPREAD_M or level > FLAT_MAX_CD
-                or window[-1][0] - window[0][0] > FLAT_READINGS * 900):
-            continue
-        near = [h for t, h in exm
-                if window[0][0] - 480 <= t <= window[-1][0] + 480]
-        if len(near) < FLAT_READINGS - 1:
-            continue            # Not enough Exmouth data to compare with
-        if (max(near) - min(near) > FLAT_EXM_MOVE_M or max(near) < level - 0.1
-                or min(near) > level + 0.5):    # Sea well above a stuck reading
-            cut.update(ep for ep, _ in window)
-    return sorted(cut)
-
-
-def flood_range(pts):
-    """Height risen in the latest complete flood (low to high water), or None.
-    Until the flood in progress has peaked, this is the one before."""
-    for i in range(len(pts) - 1 - TURN_WINDOW, TURN_WINDOW - 1, -1):
-        top_ep, top = pts[i]
-        near = [h for _, h in pts[i - TURN_WINDOW:i + TURN_WINDOW + 1]]
-        if top < max(near) or top - min(near) <= TURN_MIN_M:
-            continue                    # Not a high water
-        low = None
-        for k in range(i - 1, -1, -1):
-            if top_ep - pts[k][0] > 8.5 * 3600:
-                break
-            if low is None or pts[k][1] < pts[low][1]:
-                low = k
-        if low is None or low < TURN_WINDOW or top_ep - pts[low][0] < 3 * 3600:
-            continue
-        if pts[low][1] > min(h for _, h in pts[low - TURN_WINDOW:low]):
-            continue                    # The data starts after the low water
-        rise = top - pts[low][1]
-        if rise >= HW_RANGE_MIN_M:
-            return rise
-    return None
-
-
-def peak_adjust(pts, hw_ep):
-    """Seconds from the highest 15-minute reading to the true peak, found by
-    fitting a curve to the hour either side. hw_ep may be whole tides later."""
-    for tides in range(4):
-        seen = hw_ep - tides * TIDAL_CYCLE_SECS
-        for i in range(TURN_WINDOW, len(pts) - TURN_WINDOW):
-            if pts[i][0] != seen:
-                continue
-            h = [p[1] for p in pts[i - 4:i + 5]]
-            slope = sum((k - 4) * h[k] for k in range(9)) / 60
-            curve = (9 * sum((k - 4) ** 2 * h[k] for k in range(9))
-                     - 60 * sum(h)) / 2772
-            if curve >= 0:
-                return 0
-            return int(max(-4, min(4, -slope / (2 * curve))) * 900)
-    return 0
-
-
-def topsham_hw_estimate():
-    """Topsham HW worked out from Exmouth's, or None without Exmouth data."""
-    if ex.hw_epoch is None:
-        return None
-    rise = flood_range(ex.hist_cd)
-    if rise is None or rise > HW_RANGE_MAX_M:
-        return ex.hw_epoch + TOPSHAM_LAG_MINS * 60
-    lag = HW_LAG_BASE_MIN - HW_LAG_PER_M * rise
-    return int(ex.hw_epoch + peak_adjust(ex.hist_cd, ex.hw_epoch) + lag * 60)
-
-
 def topsham_turning_points():
-    """HW as measured by 45180 once it has seen this tide, else worked out from
-    Exmouth. LW from Exmouth, as 45180 goes flat at low water."""
-    hw = topsham_hw_estimate()
-    if tq.is_fresh() and tq.hw_epoch is not None:
-        # A time that matches a reading was measured, not projected forward
-        measured = any(t == tq.hw_epoch for t, _ in tq.hist_cd)
-        if hw is None or (measured and abs(tq.hw_epoch - hw) < 3 * 3600):
-            hw = tq.hw_epoch
-    return hw, shifted(ex.lw_epoch, TOPSHAM_LAG_MINS * 60)
+    return tides.topsham_turning_points(ex, tq)
 
 
 def topsham_trend():
-    if tq.is_live() and tq.trend is not None:
-        return tq.trend
-    return ex.trend if ex.is_fresh() else None
+    return tides.topsham_trend(ex, tq)
 
 
 def topsham_predicted():
-    """Exmouth 45127 readings shifted +25m onto Topsham Chart Datum."""
-    lag = TOPSHAM_LAG_MINS * 60
-    adjust = TOPSHAM_CD_OFFSET - EXMOUTH_CD_OFFSET
-    return [(ep + lag, cd + adjust) for (ep, cd) in ex.hist_cd]
+    return tides.topsham_predicted(ex)
 
 
 def get_pal():
@@ -649,71 +556,6 @@ def read_imu():
             note_sensor("IMU", e)
 
 
-def find_turning_points(chronological_pts, lag_secs=0):
-    if len(chronological_pts) < 2 * TURN_WINDOW + 1:
-        return None, None
-
-    latest_ep, latest_h = chronological_pts[-1]
-    hw_ep = None
-    lw_ep = None
-
-    # A turning point must be the extreme of the hour either side of it
-    for i in range(len(chronological_pts) - 1 - TURN_WINDOW, TURN_WINDOW - 1, -1):
-        ep_curr, h_curr = chronological_pts[i]
-        window = [h for _, h in chronological_pts[i - TURN_WINDOW:i + TURN_WINDOW + 1]]
-        low, high = min(window), max(window)
-
-        if hw_ep is None and h_curr >= high and h_curr - low > TURN_MIN_M:
-            hw_ep = ep_curr + lag_secs
-        if lw_ep is None and h_curr <= low and high - h_curr > TURN_MIN_M:
-            lw_ep = ep_curr + lag_secs
-
-        if hw_ep is not None and lw_ep is not None:
-            break
-
-    if hw_ep is not None:
-        while (latest_ep + lag_secs) - hw_ep > (HALF_CYCLE_SECS * 0.55):
-            hw_ep += TIDAL_CYCLE_SECS
-    elif lw_ep is not None:
-        hw_ep = lw_ep + HALF_CYCLE_SECS
-    else:
-        if latest_h > chronological_pts[0][1]:
-            hw_ep = latest_ep + lag_secs + int(HALF_CYCLE_SECS * 0.5)
-        else:
-            hw_ep = latest_ep + lag_secs - int(HALF_CYCLE_SECS * 0.5)
-
-    if lw_ep is None and hw_ep is not None:
-        lw_ep = hw_ep - HALF_CYCLE_SECS
-
-    return hw_ep, lw_ep
-
-
-def get_nearest_and_next_turning_points(hw_ep, lw_ep):
-    """
-    Finds:
-      1) Nearest turning point (HW or LW) for the +/- countdown pill
-      2) Next upcoming turning point (HW or LW) for the 'NEXT HW/LW ~HH:MM BST/Z' line
-    """
-    now_ep = time.time()
-    candidates = []
-    for label, base_ep in (("HW", hw_ep), ("LW", lw_ep)):
-        if base_ep is not None:
-            for shift in (-TIDAL_CYCLE_SECS, 0, TIDAL_CYCLE_SECS, 2 * TIDAL_CYCLE_SECS):
-                candidates.append((label, base_ep + shift))
-
-    if not candidates:
-        return None, None, None, None
-
-    nearest_lbl, nearest_ep = min(candidates, key=lambda item: abs(item[1] - now_ep))
-    upcoming = [c for c in candidates if c[1] >= now_ep]
-    if upcoming:
-        next_lbl, next_ep = min(upcoming, key=lambda item: item[1] - now_ep)
-    else:
-        next_lbl, next_ep = nearest_lbl, nearest_ep
-
-    return nearest_lbl, nearest_ep, next_lbl, next_ep
-
-
 def format_tide_countdown(label, ep):
     """(countdown, time) for one HW or LW, past or coming."""
     diff = int(ep - time.time())
@@ -863,19 +705,11 @@ def fetch_ea_station(station, full=True):
             log_levels(station, chron)
             lap("sd-log")
             station.odn = station.cd - station.cd_offset
-            station.cut = find_cutoffs(chron) if station is tq else []
+            station.cut = find_cutoffs(chron, ex) if station is tq else []
             lap("cutoffs")
             station.hist_cd = [pt for pt in chron if pt[0] not in station.cut]
 
-            station.trend = None
-            if len(chron) >= 3 and all(t not in station.cut for t, _ in chron[-3:]):
-                delta = chron[-1][1] - chron[-3][1]
-                if delta > 0.03:
-                    station.trend = "FLOODING"
-                elif delta < -0.03:
-                    station.trend = "EBBING"
-                else:
-                    station.trend = "SLACK"
+            station.trend = gauge_trend(chron, station.cut)
 
             station.hw_epoch, station.lw_epoch = find_turning_points(station.hist_cd)
             station.status = station.label
@@ -983,17 +817,7 @@ def from_quay(lat, lon, watercourse):
 
 
 def tide_direction():
-    """"FLOODING", "EBBING", "SLACK" or None, the same terms as the tide pages."""
-    trend = topsham_trend()      # What the gauges are doing now
-    if trend and (tq.is_live() or ex.is_fresh()):
-        return trend
-    age = ex.age_secs()          # Otherwise estimate from the HW/LW times
-    if age is None or age > MAX_EXTRAPOLATE_SECS:
-        return None
-    next_lbl = get_nearest_and_next_turning_points(*topsham_turning_points())[2]
-    if next_lbl is None:
-        return None
-    return "FLOODING" if next_lbl == "HW" else "EBBING"
+    return tides.tide_direction(ex, tq, time.time())
 
 
 def discharge_colour(side, tide):
@@ -1746,118 +1570,16 @@ def draw_24h_curve_card(x, y, w, h, keys, primary_pts, pal, pred_pts=None, marks
         display.circle(newest[1][0], newest[1][1], 5)
 
 
-def moon_elongation(ep):
-    """Angle in degrees from the Sun to the Moon (0 new, 180 full)."""
-    days = (ep - time.mktime((2000, 1, 1, 12, 0, 0, 0, 0))) / 86400
-
-    def angle(start, rate):
-        return math.radians((start + rate * days) % 360)
-
-    sun_anom = angle(357.529, 0.98560028)
-    anom = angle(134.963, 13.064993)
-    elong = angle(297.850, 12.190749)
-    lat_arg = angle(93.272, 13.229350)
-    sun = (280.459 + 0.98564736 * days + 1.915 * math.sin(sun_anom)
-           + 0.020 * math.sin(2 * sun_anom))
-    moon = (218.316 + 13.176396 * days + 6.289 * math.sin(anom)
-            + 1.274 * math.sin(2 * elong - anom) + 0.658 * math.sin(2 * elong)
-            + 0.214 * math.sin(2 * anom) - 0.186 * math.sin(sun_anom)
-            - 0.114 * math.sin(2 * lat_arg))
-    return (moon - sun) % 360
-
-
-def spring_factor(ep):
-    """1 at spring tides, -1 at neaps."""
-    return math.cos(math.radians(2 * moon_elongation(ep - SPRING_LAG_DAYS * 86400)))
-
-
-def spring_neap_text(now_ep):
-    """Days to the closest springs or neaps: -2d is 2 days away, +2d 2 days ago."""
-    lag = SPRING_LAG_DAYS * 86400
-    quarter = int(moon_elongation(now_ep - lag) // 90)
-    closest = None
-    for target in (quarter, quarter + 1):   # The Moon phases either side
-        when = now_ep
-        for _ in range(3):
-            error = (target * 90 - moon_elongation(when - lag) + 180) % 360 - 180
-            when += int(error / 12.19 * 86400)
-        if closest is None or abs(when - now_ep) < abs(closest[0] - now_ep):
-            closest = (when, "SPRINGS" if target % 2 == 0 else "NEAPS")
-    days = int(round((now_ep - closest[0]) / 86400))
-    return "%s today" % closest[1] if days == 0 else "%s %+dd" % (closest[1], days)
-
-
-def observed_extremes(pts, label):
-    """(time, height) of each HW or LW that the readings actually show."""
-    pick = max if label == "HW" else min
-    found = []
-    for i in range(TURN_WINDOW, len(pts) - TURN_WINDOW):
-        window = pts[i - TURN_WINDOW:i + TURN_WINDOW + 1]
-        if window[-1][0] - window[0][0] > 2.5 * TURN_WINDOW * 900:
-            continue        # Gap in the readings
-        heights = [h for _, h in window]
-        if pts[i][1] == pick(heights) and max(heights) - min(heights) > TURN_MIN_M:
-            found.append(pts[i])
-    return found
-
-
-def height_at(label, ep, pts):
-    """(height, seen) for the HW or LW at ep. Seen on the gauge if possible,
-    else the last one seen, adjusted for the move towards springs or neaps."""
-    found = observed_extremes(pts, label)
-    if not found:
-        return None, False
-    near = [h for t, h in found if abs(t - ep) <= 2 * 3600]
-    if near:
-        return (max if label == "HW" else min)(near), True
-    then, height = found[-1]
-    swing = SPRING_SWING_M if label == "HW" else -SPRING_SWING_M
-    return height + swing * (spring_factor(ep) - spring_factor(then)), False
-
-
 def tide_events(turns):
-    """The HW or LW shown by the countdown, then the one that follows it."""
-    label, ep = get_nearest_and_next_turning_points(turns[0], turns[1])[:2]
-    if ep is None:
-        return []
-    other, base = ("LW", turns[1]) if label == "HW" else ("HW", turns[0])
-    if base is None:
-        return [(label, ep)]
-    while base > ep:
-        base -= TIDAL_CYCLE_SECS
-    while base <= ep:
-        base += TIDAL_CYCLE_SECS
-    return [(label, ep), (other, base)]
-
-
-def height_text(height, mark=""):
-    return "--m" if height is None else "%s%.1fm" % (mark, height)
+    return tides.tide_events(turns, time.time())
 
 
 def exmouth_heights(events):
-    """A height for each event. "~" marks an estimate."""
-    texts = []
-    for label, ep in events:
-        height, seen = height_at(label, ep, ex.hist_cd)
-        texts.append(height_text(height, "" if seen else "~"))
-    return texts
+    return tides.exmouth_heights(events, ex)
 
 
 def topsham_heights(events):
-    """HW from 45180 where it has one. LW always from Exmouth, as 45180 goes flat."""
-    texts = []
-    for label, ep in events:
-        height, seen = None, False
-        if label == "HW":
-            height, seen = height_at(label, ep, tq.hist_cd)
-        if height is None:
-            height, seen = height_at(label, ep, topsham_predicted())[0], False
-        mark = "" if seen else "~"
-        if (height is not None and label == "LW" and tq.is_fresh() and tq.is_cut()
-                and height > tq.cd and abs(ep - time.time()) <= 2 * 3600):
-            height, mark = tq.cd, "<="     # 45180 says it is at least this low
-        texts.append(height_text(height, mark))
-    return texts
+    return tides.topsham_heights(events, ex, tq, time.time())
 
 
 def draw_tide_card(pal, cd, turns, source_age, heights_for):

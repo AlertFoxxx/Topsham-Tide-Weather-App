@@ -5,11 +5,11 @@ Agreed 30 December 2026. The main file keeps the name `topsham_tides_weather.py`
 ## Progress
 1. `lib/config.py`: done, working on the Presto.
 2. `lib/storage.py`: done, working on the Presto (app 1.1.1).
-3. `tides.py`: next. Calculations only, no HTTP, testable with supplied data.
+3. `lib/tides.py`: done, working on the Presto (app 1.1.4).
 4. `boat.py`: self-contained geometry.
 5. Reassess whether to split further.
 
-## Version 1.1.3 (awaiting a test on the Presto)
+## Version 1.1.3 (working on the Presto)
 Failed sensors are reported and not logged; missing weather code and wind direction show as unknown; more weather codes; future-dated overflow end times are not counted as recent (15 minutes allowed); one damaged line in cabin.csv no longer stops the history restore.
 
 ## Rules
