@@ -1,7 +1,7 @@
 # ICON monitoring
 # NAME Topsham Tides & Weather
 # DESC Tides & Weather App for Topsham on the Exe Estuary
-# Version 1.1.4
+# Version 1.2.0
 
 from presto import Presto
 
@@ -234,6 +234,7 @@ state = {
     "wx_checked": None,
     "baro": [],         # Past 24h: [epoch, sea-level hPa]
     "cabin_baro": [],   # Past 24h: [epoch, sensor hPa]
+    "hw_range": None,   # Last good Exmouth flood: [rise_m, epoch of its HW]
     "logged": {},       # Newest gauge reading written to the log, per station
     "so_status": "Syncing overflows...",
 }
@@ -251,7 +252,7 @@ WMO_CODES = {
 
 
 def topsham_turning_points():
-    return tides.topsham_turning_points(ex, tq)
+    return tides.topsham_turning_points(ex, tq, state["hw_range"], time.time())
 
 
 def topsham_trend():
@@ -715,6 +716,10 @@ def fetch_ea_station(station, full=True):
             station.status = station.label
             station.analysed = True
             station.analysed_with = ex.latest_ep
+            if station is ex:
+                state["hw_range"] = tides.range_to_remember(ex.hist_cd, state["hw_range"])
+                rise, source = tides.hw_range(ex.hist_cd, state["hw_range"], time.time())
+                print("HW range %.2f m (%s)" % (rise, source))
             last_err = None
             lap("turns")
             note_check(station, previous_ep)
@@ -817,7 +822,7 @@ def from_quay(lat, lon, watercourse):
 
 
 def tide_direction():
-    return tides.tide_direction(ex, tq, time.time())
+    return tides.tide_direction(ex, tq, state["hw_range"], time.time())
 
 
 def discharge_colour(side, tide):
@@ -1579,10 +1584,12 @@ def exmouth_heights(events):
 
 
 def topsham_heights(events):
-    return tides.topsham_heights(events, ex, tq, time.time())
+    return tides.topsham_heights(events, ex, tq)
 
 
-def draw_tide_card(pal, cd, turns, source_age, heights_for):
+def draw_tide_card(pal, cd, turns, source_age, heights_for, lw_heading="",
+                   note=""):
+    """lw_heading labels the LW row; note goes under the current height."""
     display.set_pen(pal["card"])
     display.rectangle(10, 82, 460, 158)
 
@@ -1607,7 +1614,7 @@ def draw_tide_card(pal, cd, turns, source_age, heights_for):
     for (label, ep), height in zip(events, heights_for(events)):
         rows.append(format_tide_countdown(label, ep) + (height,))
         number = height.lstrip("~<=")[:-1]
-        if number != "--":
+        if number != "--" and not (lw_heading and label == "LW"):
             marks.append((float(number), height))
     for label in ("HW", "LW"):     # Placeholders, so there are always two rows
         if not any(r[0].startswith(label) for r in rows):
@@ -1627,6 +1634,10 @@ def draw_tide_card(pal, cd, turns, source_age, heights_for):
         centred_one("Clock not set", left, 450 - left, 90, 2)
     for i, (countdown, time_txt, height) in enumerate(rows):
         y = 114 + i * 66
+        if lw_heading and i == 1:       # Say whose LW this is, just above it
+            left = column - widest_height // 2
+            centred_one(lw_heading, left, 450 - left, 167, 2)
+            y += 4
         label, to_go = countdown.split(" ", 1)
         centred_one(label, column - 50, 100, y, 3)
         centred_one(height, column - 50, 100, y + 28, 3)
@@ -1645,6 +1656,9 @@ def draw_tide_card(pal, cd, turns, source_age, heights_for):
     if old:
         display.set_pen(pal["muted"])
     display.text(cd_str, 30, 180 - 4 * scale, WIDTH, scale)
+    if note:
+        display.set_pen(pal["muted"])
+        display.text(note, 30, 220, WIDTH, 2)
     display.set_pen(tide_pen(pal, key))
     return marks
 
@@ -1673,12 +1687,14 @@ def updated_line(word, ep, stale_secs):
         "alert" if old else "muted"
 
 
-def gauge_line(station, shifted=False):
+def gauge_line(station, borrowed=False):
     """First line of a tide page: the gauge the figures come from."""
-    return station.label + (" +%dm" % TOPSHAM_LAG_MINS if shifted else "")
+    if borrowed:
+        return "Estimated from Exmouth gauge %s" % station.number
+    return station.label
 
 
-def reading_line(station, time_shift=0, problem=""):
+def reading_line(station, problem=""):
     """(text, colour) for the second line: when the gauge was last read."""
     if station.status.startswith(("Wi-Fi", "Syncing")):
         return station.status, "muted"
@@ -1687,7 +1703,7 @@ def reading_line(station, time_shift=0, problem=""):
         note = "No readings" if station.latest_ep is None else "Saved data, clock not set"
         return problem + note, "alert" if problem else "muted"
     fresh = station.is_fresh()
-    when = epoch_to_uk_time_str(station.latest_ep + time_shift)
+    when = epoch_to_uk_time_str(station.latest_ep)
     flag = "" if fresh else " Old"
     text = "%sReading @%s (%s ago)%s" % (problem, when, age_str(age), flag)
     if display.measure_text(text, 2) > 450:     # Keep the text full size
@@ -1729,8 +1745,8 @@ def draw_topsham_screen(pal):
     else:
         gone = [s.label.split()[-1] for s in (tq, ex) if not s.is_fresh()]
         problem = "%s OFFLINE. " % " & ".join(gone) if gone else ""
-        first = gauge_line(ex, shifted=True)
-        second = reading_line(ex, TOPSHAM_LAG_MINS * 60, problem)
+        first = gauge_line(ex, borrowed=True)
+        second = reading_line(ex, problem)
     draw_header_and_footer(pal, "TOPSHAM QUAY TIDE", first, *second)
     if live_ok:
         cd = tq.cd
@@ -1739,10 +1755,12 @@ def draw_topsham_screen(pal):
         if tq.is_fresh() and tq.is_cut():
             if cd is None or cd > tq.cd:
                 cd = "<=%.2fm" % tq.cd    # 45180 says it is at least this low
+    # A number borrowed from Exmouth says so. "<=" is 45180's own reading
+    note = "" if live_ok or not isinstance(cd, float) else "Estimated height"
     marks = draw_tide_card(pal, cd, topsham_turning_points(), source.age_secs(),
-                           topsham_heights)
+                           topsham_heights, "EXMOUTH LW", note)
 
-    draw_24h_curve_card(10, 248, 460, 172, (("Topsham", "accent"), ("Exmouth +%dm" % TOPSHAM_LAG_MINS, "yellow")),
+    draw_24h_curve_card(10, 248, 460, 172, (("Topsham", "accent"), ("Estimate (Exmouth)", "yellow")),
                         tq.hist_cd, pal, pred_pts=pred, marks=marks)
 
 

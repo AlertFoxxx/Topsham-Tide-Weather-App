@@ -1,4 +1,4 @@
-# Tide calculations for Topsham Tides & Weather. Version 1.1.4
+# Tide calculations for Topsham Tides & Weather. Version 1.2.0
 # Copy this file into the lib folder on the Presto.
 # Calculations only: no downloading, drawing or app settings that change.
 # Gauges and the time are passed in, so these can be tested with any data.
@@ -9,9 +9,9 @@ import time
 
 from config import (EXMOUTH_CD_OFFSET, FLAT_EXM_MOVE_M, FLAT_MAX_CD, FLAT_READINGS,
                     FLAT_SPREAD_M, HALF_CYCLE_SECS, HW_LAG_BASE_MIN, HW_LAG_PER_M,
-                    HW_RANGE_MAX_M, HW_RANGE_MIN_M, MAX_EXTRAPOLATE_SECS,
+                    HW_FALLBACK_RANGE_M, HW_RANGE_KEEP_SECS, HW_RANGE_MAX_M, HW_RANGE_MIN_M, MAX_EXTRAPOLATE_SECS,
                     SPRING_LAG_DAYS, SPRING_SWING_M, TIDAL_CYCLE_SECS,
-                    TOPSHAM_CD_OFFSET, TOPSHAM_LAG_MINS, TURN_MIN_M, TURN_WINDOW)
+                    TOPSHAM_CD_OFFSET, TURN_MIN_M, TURN_WINDOW)
 
 
 def shifted(ep, secs):
@@ -98,10 +98,10 @@ def tide_events(turns, now_ep):
 
 
 def topsham_predicted(ex):
-    """Exmouth 45127 readings shifted +25m onto Topsham Chart Datum."""
-    lag = TOPSHAM_LAG_MINS * 60
+    """An estimate of the Topsham curve: Exmouth 45127 readings, at Exmouth's
+    times, on Topsham Chart Datum."""
     adjust = TOPSHAM_CD_OFFSET - EXMOUTH_CD_OFFSET
-    return [(ep + lag, cd + adjust) for (ep, cd) in ex.hist_cd]
+    return [(ep, cd + adjust) for (ep, cd) in ex.hist_cd]
 
 
 def find_cutoffs(chron, ex):
@@ -141,9 +141,9 @@ def gauge_trend(chron, cut):
     return None
 
 
-def flood_range(pts):
-    """Height risen in the latest complete flood (low to high water), or None.
-    Until the flood in progress has peaked, this is the one before."""
+def latest_flood(pts):
+    """[rise, time of HW] for the latest complete flood (low to high water), or
+    None. Until the flood in progress has peaked, this is the one before."""
     for i in range(len(pts) - 1 - TURN_WINDOW, TURN_WINDOW - 1, -1):
         top_ep, top = pts[i]
         near = [h for _, h in pts[i - TURN_WINDOW:i + TURN_WINDOW + 1]]
@@ -161,8 +161,34 @@ def flood_range(pts):
             continue                    # The data starts after the low water
         rise = top - pts[low][1]
         if rise >= HW_RANGE_MIN_M:
-            return rise
+            return [rise, top_ep]
     return None
+
+
+def usable_range(flood, now_ep):
+    """True if this [rise, time of HW] is recent and believable enough to use."""
+    return (flood is not None and flood[0] <= HW_RANGE_MAX_M
+            and now_ep - flood[1] <= HW_RANGE_KEEP_SECS)
+
+
+def range_to_remember(pts, saved):
+    """The newest good [rise, time of HW], to keep for when none can be measured."""
+    flood = latest_flood(pts)
+    if (flood is None or flood[0] > HW_RANGE_MAX_M
+            or (saved is not None and saved[1] > flood[1])):
+        return saved
+    return flood
+
+
+def hw_range(pts, saved, now_ep):
+    """(rise, source) for the HW formula. Source is "measured", "saved" (the
+    last good one, up to 25 hours old) or "median" (2026 gauge data)."""
+    flood = latest_flood(pts)
+    if usable_range(flood, now_ep):
+        return flood[0], "measured"
+    if usable_range(saved, now_ep):
+        return saved[0], "saved"
+    return HW_FALLBACK_RANGE_M, "median"
 
 
 def peak_adjust(pts, hw_ep):
@@ -183,27 +209,25 @@ def peak_adjust(pts, hw_ep):
     return 0
 
 
-def topsham_hw_estimate(ex):
+def topsham_hw_estimate(ex, saved, now_ep):
     """Topsham HW worked out from Exmouth's, or None without Exmouth data."""
     if ex.hw_epoch is None:
         return None
-    rise = flood_range(ex.hist_cd)
-    if rise is None or rise > HW_RANGE_MAX_M:
-        return ex.hw_epoch + TOPSHAM_LAG_MINS * 60
+    rise = hw_range(ex.hist_cd, saved, now_ep)[0]
     lag = HW_LAG_BASE_MIN - HW_LAG_PER_M * rise
     return int(ex.hw_epoch + peak_adjust(ex.hist_cd, ex.hw_epoch) + lag * 60)
 
 
-def topsham_turning_points(ex, tq):
+def topsham_turning_points(ex, tq, saved, now_ep):
     """HW as measured by 45180 once it has seen this tide, else worked out from
-    Exmouth. LW from Exmouth, as 45180 goes flat at low water."""
-    hw = topsham_hw_estimate(ex)
+    Exmouth. LW is Exmouth's own, with no offset: 45180 cannot see Topsham's."""
+    hw = topsham_hw_estimate(ex, saved, now_ep)
     if tq.is_fresh() and tq.hw_epoch is not None:
         # A time that matches a reading was measured, not projected forward
         measured = any(t == tq.hw_epoch for t, _ in tq.hist_cd)
         if hw is None or (measured and abs(tq.hw_epoch - hw) < 3 * 3600):
             hw = tq.hw_epoch
-    return hw, shifted(ex.lw_epoch, TOPSHAM_LAG_MINS * 60)
+    return hw, ex.lw_epoch
 
 
 def topsham_trend(ex, tq):
@@ -212,7 +236,7 @@ def topsham_trend(ex, tq):
     return ex.trend if ex.is_fresh() else None
 
 
-def tide_direction(ex, tq, now_ep):
+def tide_direction(ex, tq, saved, now_ep):
     """"FLOODING", "EBBING", "SLACK" or None, the same terms as the tide pages."""
     trend = topsham_trend(ex, tq)      # What the gauges are doing now
     if trend and (tq.is_live() or ex.is_fresh()):
@@ -220,7 +244,8 @@ def tide_direction(ex, tq, now_ep):
     age = ex.age_secs()          # Otherwise estimate from the HW/LW times
     if age is None or age > MAX_EXTRAPOLATE_SECS:
         return None
-    next_lbl = get_nearest_and_next_turning_points(*topsham_turning_points(ex, tq), now_ep=now_ep)[2]
+    next_lbl = get_nearest_and_next_turning_points(*topsham_turning_points(ex, tq, saved, now_ep),
+                                                  now_ep=now_ep)[2]
     if next_lbl is None:
         return None
     return "FLOODING" if next_lbl == "HW" else "EBBING"
@@ -308,18 +333,16 @@ def exmouth_heights(events, ex):
     return texts
 
 
-def topsham_heights(events, ex, tq, now_ep):
-    """HW from 45180 where it has one. LW always from Exmouth, as 45180 goes flat."""
+def topsham_heights(events, ex, tq):
+    """HW at Topsham, from 45180 where it has one. LW is Exmouth's height at
+    Exmouth, to go with its time: Topsham's cannot be measured."""
     texts = []
     for label, ep in events:
-        height, seen = None, False
-        if label == "HW":
+        if label == "LW":
+            height, seen = height_at(label, ep, ex.hist_cd)
+        else:
             height, seen = height_at(label, ep, tq.hist_cd)
-        if height is None:
-            height, seen = height_at(label, ep, topsham_predicted(ex))[0], False
-        mark = "" if seen else "~"
-        if (height is not None and label == "LW" and tq.is_fresh() and tq.is_cut()
-                and height > tq.cd and abs(ep - now_ep) <= 2 * 3600):
-            height, mark = tq.cd, "<="     # 45180 says it is at least this low
-        texts.append(height_text(height, mark))
+            if height is None:
+                height, seen = height_at(label, ep, topsham_predicted(ex))[0], False
+        texts.append(height_text(height, "" if seen else "~"))
     return texts

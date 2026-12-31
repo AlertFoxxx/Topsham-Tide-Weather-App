@@ -9,6 +9,9 @@ Agreed 30 December 2026. The main file keeps the name `topsham_tides_weather.py`
 4. `boat.py`: self-contained geometry.
 5. Reassess whether to split further.
 
+## Version 1.2.0 (working on the Presto, 31 December 2026)
+The 25 minute lag is gone. HW fallback: measured flood range, then the last good one (up to 25 hours), then 3.07 m. Topsham page shows Exmouth's LW, labelled. `FLAT_MAX_CD` lowered from 3.5 to 3.2.
+
 ## Version 1.1.3 (working on the Presto)
 Failed sensors are reported and not logged; missing weather code and wind direction show as unknown; more weather codes; future-dated overflow end times are not counted as recent (15 minutes allowed); one damaged line in cabin.csv no longer stops the history restore.
 

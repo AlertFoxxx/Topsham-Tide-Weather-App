@@ -1,4 +1,4 @@
-# Settings for Topsham Tides & Weather. Version 1.1.0
+# Settings for Topsham Tides & Weather. Version 1.2.0
 # Copy this file into the lib folder on the Presto.
 # Only fixed settings belong here, not anything the app changes while running.
 
@@ -7,19 +7,23 @@ LAT = 50.6803
 LON = -3.4646
 EXMOUTH_MEASURE_ID = "45127-level-tidal_level-i-15_min-mAOD"  # Exmouth Gauge
 TOPSHAM_MEASURE_ID = "45180-level-stage-i-15_min-mAOD"        # River Exe at Topsham
-TOPSHAM_LAG_MINS = 25          # Low water and tide curve: Topsham after Exmouth
 # High water only: minutes after Exmouth = BASE - PER_M x Exmouth flood range (m).
 # Fitted to 2026 gauge data; outside these ranges the fixed lag above is used.
 HW_LAG_BASE_MIN = 18.585
 HW_LAG_PER_M = 4.767
 HW_RANGE_MIN_M = 1.0
 HW_RANGE_MAX_M = 4.5
+# Used when no flood range can be measured. First the last good one, if recent:
+HW_RANGE_KEEP_SECS = 25 * 3600     # About two tides; older is no better than below
+# ...otherwise the median of 554 Exmouth flood ranges, 1 January to 27 December
+# 2026 (EA gauge 45127). Gives a lag of about 4 minutes.
+HW_FALLBACK_RANGE_M = 3.07
 EXMOUTH_CD_OFFSET = 1.83       # Exmouth: AECOM (2024), quoting ATT 2023
 TOPSHAM_CD_OFFSET = 1.75       # Topsham: Admiralty Chart 2290 tidal levels table
 FLAT_READINGS = 4              # 45180 unchanged over this many readings (45 min)...
 FLAT_SPREAD_M = 0.015          # ...to within 1cm...
 FLAT_EXM_MOVE_M = 0.25         # ...while Exmouth moves, or is well above or below
-FLAT_MAX_CD = 3.5              # Never treat a level above this as cut off
+FLAT_MAX_CD = 3.2              # Never treat a level above this as cut off
 TIDAL_CYCLE_SECS = 44714       # Mean semi-diurnal tidal period (12h 25m 14s)
 HALF_CYCLE_SECS = 22357        # Mean flood/ebb duration (~6h 12m 37s)
 STALE_GAUGE_SECS = 45 * 60     # Treat 45180 as offline if reading > 45m old
