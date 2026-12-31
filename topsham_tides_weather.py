@@ -1,6 +1,7 @@
 # ICON monitoring
 # NAME Topsham Tides & Weather
 # DESC Tides & Weather App for Topsham on the Exe Estuary
+# Version 1.1.3
 
 from presto import Presto
 
@@ -56,6 +57,8 @@ except ImportError:
 
 # --- SETTINGS ---
 from config import *     # lib/config.py: fixed values only
+import storage           # lib/storage.py
+from storage import append_lines, iso_to_epoch, mount_sd, utc_str
 
 # Some MicroPython builds count time from 2000 instead of 1970
 UNIX_OFFSET = 946684800 if time.gmtime(0)[0] == 2000 else 0
@@ -239,6 +242,9 @@ WMO_CODES = {
     55: "Heavy Drizzle", 61: "Light Rain", 63: "Rain", 65: "Heavy Rain",
     71: "Light Snow", 73: "Snow", 75: "Heavy Snow", 80: "Rain Showers",
     81: "Mod. Showers", 82: "Heavy Showers", 95: "Thunderstorm",
+    56: "Freezing Drizzle", 57: "Freezing Drizzle", 66: "Freezing Rain",
+    67: "Freezing Rain", 77: "Snow Grains", 85: "Snow Showers",
+    86: "Snow Showers", 96: "Storm & Hail", 99: "Storm & Hail",
 }
 
 
@@ -271,13 +277,69 @@ def find_cutoffs(chron):
     return sorted(cut)
 
 
+def flood_range(pts):
+    """Height risen in the latest complete flood (low to high water), or None.
+    Until the flood in progress has peaked, this is the one before."""
+    for i in range(len(pts) - 1 - TURN_WINDOW, TURN_WINDOW - 1, -1):
+        top_ep, top = pts[i]
+        near = [h for _, h in pts[i - TURN_WINDOW:i + TURN_WINDOW + 1]]
+        if top < max(near) or top - min(near) <= TURN_MIN_M:
+            continue                    # Not a high water
+        low = None
+        for k in range(i - 1, -1, -1):
+            if top_ep - pts[k][0] > 8.5 * 3600:
+                break
+            if low is None or pts[k][1] < pts[low][1]:
+                low = k
+        if low is None or low < TURN_WINDOW or top_ep - pts[low][0] < 3 * 3600:
+            continue
+        if pts[low][1] > min(h for _, h in pts[low - TURN_WINDOW:low]):
+            continue                    # The data starts after the low water
+        rise = top - pts[low][1]
+        if rise >= HW_RANGE_MIN_M:
+            return rise
+    return None
+
+
+def peak_adjust(pts, hw_ep):
+    """Seconds from the highest 15-minute reading to the true peak, found by
+    fitting a curve to the hour either side. hw_ep may be whole tides later."""
+    for tides in range(4):
+        seen = hw_ep - tides * TIDAL_CYCLE_SECS
+        for i in range(TURN_WINDOW, len(pts) - TURN_WINDOW):
+            if pts[i][0] != seen:
+                continue
+            h = [p[1] for p in pts[i - 4:i + 5]]
+            slope = sum((k - 4) * h[k] for k in range(9)) / 60
+            curve = (9 * sum((k - 4) ** 2 * h[k] for k in range(9))
+                     - 60 * sum(h)) / 2772
+            if curve >= 0:
+                return 0
+            return int(max(-4, min(4, -slope / (2 * curve))) * 900)
+    return 0
+
+
+def topsham_hw_estimate():
+    """Topsham HW worked out from Exmouth's, or None without Exmouth data."""
+    if ex.hw_epoch is None:
+        return None
+    rise = flood_range(ex.hist_cd)
+    if rise is None or rise > HW_RANGE_MAX_M:
+        return ex.hw_epoch + TOPSHAM_LAG_MINS * 60
+    lag = HW_LAG_BASE_MIN - HW_LAG_PER_M * rise
+    return int(ex.hw_epoch + peak_adjust(ex.hist_cd, ex.hw_epoch) + lag * 60)
+
+
 def topsham_turning_points():
-    """HW from 45180 if recent; LW from Exmouth, as 45180 goes flat at low water."""
-    lag = TOPSHAM_LAG_MINS * 60
-    hw = shifted(ex.hw_epoch, lag)
+    """HW as measured by 45180 once it has seen this tide, else worked out from
+    Exmouth. LW from Exmouth, as 45180 goes flat at low water."""
+    hw = topsham_hw_estimate()
     if tq.is_fresh() and tq.hw_epoch is not None:
-        hw = tq.hw_epoch
-    return hw, shifted(ex.lw_epoch, lag)
+        # A time that matches a reading was measured, not projected forward
+        measured = any(t == tq.hw_epoch for t, _ in tq.hist_cd)
+        if hw is None or (measured and abs(tq.hw_epoch - hw) < 3 * 3600):
+            hw = tq.hw_epoch
+    return hw, shifted(ex.lw_epoch, TOPSHAM_LAG_MINS * 60)
 
 
 def topsham_trend():
@@ -297,16 +359,6 @@ def get_pal():
     if state["night_mode"]:
         return NIGHT_PALETTE
     return DAY_PALETTE
-
-
-def iso_to_epoch(iso_str):
-    try:
-        return time.mktime((
-            int(iso_str[0:4]), int(iso_str[5:7]), int(iso_str[8:10]),
-            int(iso_str[11:13]), int(iso_str[14:16]), int(iso_str[17:19]), 0, 0
-        ))
-    except Exception:
-        return None
 
 
 def _last_sunday_0100_utc(year, month):
@@ -372,6 +424,8 @@ def sun_times(now_ep):
 
 
 def deg_to_compass(deg):
+    if deg is None:
+        return "--"
     dirs = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
             "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
     return dirs[int((deg + 11.25) / 22.5) % 16]
@@ -507,6 +561,32 @@ def elapsed_over(now_ms, then_ms, limit_ms):
     return not 0 <= time.ticks_diff(now_ms, then_ms) <= limit_ms
 
 
+SENSOR_FAIL_LIMIT = 5      # Failed reads in a row before readings are dropped
+sensor_fails = {"BME280": 0, "Light": 0, "IMU": 0}
+
+
+def sensor_failed(name):
+    """True if this sensor has stopped answering."""
+    return sensor_fails[name] >= SENSOR_FAIL_LIMIT
+
+
+def note_sensor(name, error=None):
+    """Count failed reads in a row. Drop the old readings once it has failed."""
+    if error is None:
+        if sensor_failed(name):
+            print("Sensor", name, "is responding again")
+        sensor_fails[name] = 0
+        return
+    sensor_fails[name] += 1
+    if sensor_fails[name] == SENSOR_FAIL_LIMIT:
+        print("Sensor", name, "not responding:", repr(error))
+    if sensor_failed(name):
+        if name == "BME280":
+            state["in_temp"] = state["in_pres"] = state["in_hum"] = None
+        elif name == "Light":
+            state["lux"] = None
+
+
 def poll_light():
     """Keep the light and proximity readings fresh."""
     if not ltr:
@@ -516,8 +596,9 @@ def poll_light():
         if reading is not None:
             state["lux"] = reading[BreakoutLTR559.LUX]
             state["prox"] = reading[BreakoutLTR559.PROXIMITY]
-    except Exception:
-        pass
+        note_sensor("Light")
+    except Exception as e:
+        note_sensor("Light", e)
 
 
 def draw_status(msg):
@@ -539,18 +620,11 @@ def read_sensor_stick():
             state["in_temp"] = t
             state["in_pres"] = p / 100.0
             state["in_hum"] = h
-        except Exception:
-            pass
+            note_sensor("BME280")
+        except Exception as e:
+            note_sensor("BME280", e)
 
-    if ltr:
-        try:
-            reading = ltr.get_reading()
-            if reading is not None:
-                state["lux"] = reading[BreakoutLTR559.LUX]
-                state["prox"] = reading[BreakoutLTR559.PROXIMITY]
-        except Exception:
-            pass
-
+    poll_light()
     read_imu()
 
 
@@ -570,8 +644,9 @@ def read_imu():
             roll = math.degrees(math.atan2(ay, math.sqrt(ax * ax + az * az)))
             state["pitch"] = pitch
             state["roll"] = roll
-        except Exception:
-            pass
+            note_sensor("IMU")
+        except Exception as e:
+            note_sensor("IMU", e)
 
 
 def find_turning_points(chronological_pts, lag_secs=0):
@@ -852,10 +927,11 @@ def fetch_weather_data():
             state["temp_c"] = cur.get("temperature_2m")
             state["wind_kts"] = cur.get("wind_speed_10m")
             state["gust_kts"] = cur.get("wind_gusts_10m")
-            state["wind_dir"] = cur.get("wind_direction_10m") or 0
+            state["wind_dir"] = cur.get("wind_direction_10m")   # None: unknown
             state["pressure"] = cur.get("pressure_msl")
-            code = cur.get("weather_code", 0)
-            state["weather_desc"] = WMO_CODES.get(code, "Mixed")
+            code = cur.get("weather_code")
+            state["weather_desc"] = ("Sky unknown" if code is None
+                                     else WMO_CODES.get(code, "Mixed"))
             state["wx_checked"] = time.time()
         else:
             state["weather_desc"] = f"HTTP {resp.status_code}"
@@ -972,7 +1048,8 @@ def fetch_overflows():
                 active.append((start, name, where, side))
             elif status == 0:
                 end = ms_to_epoch(a.get("latestEventEnd"))
-                if end is not None and now_ep - end <= SWW_RECENT_SECS:
+                # A little ahead is allowed, in case the clocks differ
+                if end is not None and -900 <= now_ep - end <= SWW_RECENT_SECS:
                     recent.append((end, name, where, side))
             else:
                 offline += 1    # -1 or unknown: never count as not discharging
@@ -1045,249 +1122,33 @@ def draw_water_screen(pal):
         display.text(f"{first + 1}-{last} of {len(rows)} (pad up/down)", 22, 394, 415, 2)
 
 
-def mount_sd(attempts=1):
-    global sd_ok, sd_error
-    if sdcard is None:
-        sd_error = "no sdcard driver"
-        return
-    for attempt in range(attempts):     # A failed attempt can take several seconds
-        try:
-            spi = SPI(0, sck=Pin(34, Pin.OUT), mosi=Pin(35, Pin.OUT), miso=Pin(36, Pin.OUT))
-            os.mount(sdcard.SDCard(spi, Pin(39)), "/sd")
-            sd_ok = True
-            return
-        except Exception as e:
-            if isinstance(e, OSError) and e.args and e.args[0] == 1:
-                sd_ok = True     # EPERM: still mounted from an earlier run
-                return
-            sd_error = "%s: %s" % (type(e).__name__, e)
-            print("SD mount failed:", sd_error)
-            time.sleep(0.5)
-
-
-def tidy_cabin(samples):
-    """24h of [epoch, hPa], oldest first, one per minute. cabin.csv only keeps
-    minutes, so without this each sample restored from it would count twice."""
-    by_minute = {int(ep) // 60: hpa for ep, hpa in samples}
-    if not by_minute:
-        return []
-    oldest = max(by_minute) - 24 * 60
-    return [[m * 60, by_minute[m]] for m in sorted(by_minute) if m >= oldest]
-
-
+# --- SAVING AND LOADING (lib/storage.py), given this app's data ---
 def restore_cabin_history():
-    """Rebuild the blue line from the end of cabin.csv, the full sensor log."""
-    if not sd_ok:
-        return
-    points = list(state["cabin_baro"])
-    try:
-        size = os.stat("/sd/cabin.csv")[6]
-        with open("/sd/cabin.csv") as f:
-            f.seek(max(0, size - 8000))     # A little over 24 hours of lines
-            for line in f:
-                parts = line.strip().split(",")
-                if len(parts) != 4 or len(parts[0]) != 17:
-                    continue                # Header or part of a line
-                ep = iso_to_epoch(parts[0][:16] + ":00")
-                if ep is not None:
-                    points.append([ep, float(parts[3])])
-    except (OSError, ValueError) as e:
-        print("No cabin log:", e)
-    state["cabin_baro"] = tidy_cabin(points)
-
-
-FLASH_DIR = "/appdata"      # Internal memory: always holds the latest 24h of data
-
-
-def write_json(folder, name, data):
-    """Write to a temporary file first, so a power cut can't lose both copies."""
-    path = folder + "/" + name
-    try:
-        if folder == FLASH_DIR:
-            try:
-                os.mkdir(folder)
-            except OSError:
-                pass        # Already there
-        with open(path + ".tmp", "w") as f:
-            json.dump(data, f)
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-        os.rename(path + ".tmp", path)
-        return True
-    except Exception as e:
-        print("Save failed:", path, e)
-        return False
-
-
-def save_json(name, data):
-    """Save to internal memory, and to the SD card as well when there is one."""
-    global sd_ok, sd_error
-    saved = write_json(FLASH_DIR, name, data)
-    if sd_ok:
-        if write_json("/sd", name, data):
-            return True
-        sd_ok = False       # Card removed or faulty: remount at the next refresh
-        sd_error = "card stopped working"
-        try:
-            os.umount("/sd")
-        except OSError:
-            pass
-    return saved
-
-
-def load_json(folder, name):
-    for path in (folder + "/" + name, folder + "/" + name + ".tmp"):
-        try:
-            with open(path) as f:
-                return json.load(f)
-        except (OSError, ValueError):
-            pass
-    return None
-
-
-def append_lines(name, header, lines):
-    """Add lines to a CSV log. Returns True if they were written."""
-    if not sd_ok or not lines:
-        return False
-    path = "/sd/" + name
-    try:
-        try:
-            os.stat(path)
-            new = False
-        except OSError:
-            new = True
-        with open(path, "a") as f:
-            if new:
-                f.write(header + "\n")
-            for line in lines:
-                f.write(line + "\n")
-        return True
-    except Exception as e:
-        print("SD log failed:", e)
-        return False
-
-
-def utc_str(ep):
-    if ep is None:
-        return ""
-    t = time.gmtime(int(ep))
-    return "%04d-%02d-%02dT%02d:%02dZ" % (t[0], t[1], t[2], t[3], t[4])
+    storage.restore_cabin_history(state)
 
 
 def log_levels(station, readings):
-    """Log every new raw reading, including those at the gauge minimum."""
-    last = state["logged"].get(station.number, 0)
-    new = [(ep, cd) for ep, cd in readings if ep > last]
-    lines = ["%s,%s,%.2f" % (station.number, utc_str(ep), cd) for ep, cd in new]
-    if append_lines("levels.csv", "station,time_utc,chart_datum_m", lines):
-        state["logged"][station.number] = new[-1][0]
+    storage.log_levels(state, station, readings)
 
 
 def update_history(events):
-    """events: (monitor_id, start, end, name, distance) from the latest feed."""
-    cutoff = time.time() - SWW_HISTORY_SECS
-    history = {(h[0], h[1]): h for h in state["so_history"]}
-    lines = []
-    for ident, start, end, name, where in events:
-        if start is None or (end is not None and end < cutoff):
-            continue
-        old = history.get((ident, start))
-        if old is None:
-            lines.append("%s,%s,%s,%s,%s" % (ident, utc_str(start), utc_str(end), name, where))
-        elif old[2] is None and end is not None:
-            lines.append("%s,%s,%s,%s,%s" % (ident, utc_str(start), utc_str(end), name, where))
-        else:
-            continue
-        history[(ident, start)] = [ident, start, end, name, where]
-    kept = [h for h in history.values() if (h[2] or h[1]) >= cutoff]
-    kept.sort(key=lambda h: h[1], reverse=True)
-    state["so_history"] = kept[:100]
-    append_lines("overflows.csv", "monitor,start_utc,end_utc,water,from_quay", lines)
-
-
-STATION_FIELDS = ("odn", "cd", "trend", "latest_ep", "hist_cd", "hw_epoch", "lw_epoch")
-CACHE_FIELDS = ("temp_c", "wind_kts", "gust_kts", "wind_dir", "weather_desc", "pressure",
-                "wx_checked", "baro", "cabin_baro", "so_total", "so_offline", "so_active", "so_recent",
-                "so_checked", "so_history", "inshore", "inshore_checked", "logged")
+    storage.update_history(state, events)
 
 
 def save_cache():
-    data = {"state": {key: state[key] for key in CACHE_FIELDS}}
-    for st in (ex, tq):
-        data[st.number] = {key: getattr(st, key) for key in STATION_FIELDS}
-        data[st.number]["offset"] = st.cd_offset
-        data[st.number]["cut"] = st.cut
-    return save_json("cache.json", data)
+    return storage.save_cache(state, (ex, tq))
 
 
 def save_settings():
-    return save_json("settings.json",
-                     {"wind_unit": state["wind_unit"], "leds_on": state["leds_on"],
-                      "cal": state["cal"]})
-
-
-def merge_history(saved):
-    """Add a saved copy's 24h pressure and 7-day overflow history to ours."""
-    old = saved.get("state", {})
-    state["cabin_baro"] = tidy_cabin(old.get("cabin_baro", []) + state["cabin_baro"])
-
-    events = {(h[0], h[1]): h for h in old.get("so_history", [])}
-    for h in state["so_history"]:
-        if h[2] is not None or (h[0], h[1]) not in events:
-            events[(h[0], h[1])] = h
-    state["so_history"] = sorted(events.values(), key=lambda h: h[1], reverse=True)[:100]
-
-
-def apply_cache(data):
-    try:
-        merge_history(data)
-        for key in CACHE_FIELDS:
-            if key in data["state"] and key not in ("cabin_baro", "so_history"):
-                state[key] = data["state"][key]
-        for st in (ex, tq):
-            for key in STATION_FIELDS:
-                setattr(st, key, data[st.number][key])
-            st.cut = data[st.number].get("cut", [])
-            old = 1.98 if st is ex else 1.83    # Saves made before "offset"
-            shift = st.cd_offset - data[st.number].get("offset", old)
-            if shift:
-                if st.cd is not None:
-                    st.cd += shift
-                st.hist_cd = [[ep, cd + shift] for ep, cd in st.hist_cd]
-            if st.trend == "STEADY":
-                st.trend = None      # Old saves used this for "unknown" too
-            st.status = "Saved data"
-        if state["so_checked"] is not None:
-            state["so_status"] = "Saved data"
-    except Exception as e:
-        print("Ignoring saved data:", e)
+    return storage.save_settings(state)
 
 
 def load_saved():
-    # Internal memory is written at every save, so it is read last and wins
-    for folder in (["/sd", FLASH_DIR] if sd_ok else [FLASH_DIR]):
-        settings = load_json(folder, "settings.json")
-        data = load_json(folder, "cache.json")
-        for key in ("wind_unit", "leds_on", "cal"):
-            if settings and key in settings:
-                state[key] = settings[key]
-        if data:
-            apply_cache(data)
+    storage.load_saved(state, (ex, tq))
 
 
 def card_inserted():
-    """A card appeared while running: keep its history, then move ours onto it."""
-    saved = load_json("/sd", "cache.json")
-    if saved:
-        try:
-            merge_history(saved)
-        except Exception as e:
-            print("Ignoring card history:", e)
-    restore_cabin_history()
-    save_cache()
-    save_settings()
+    storage.card_inserted(state, (ex, tq))
 
 
 def age_of(ep):
@@ -1305,6 +1166,8 @@ def calibrate():
     totals = [0.0, 0.0, 0.0]
     for _ in range(10):
         read_sensor_stick()
+        if sensor_fails["IMU"]:
+            return      # Keep the old level rather than use a bad reading
         for i, value in enumerate((state["roll"], state["pitch"], state["gyro"][2])):
             totals[i] += value
         time.sleep(0.02)
@@ -2024,8 +1887,9 @@ def draw_tide_card(pal, cd, turns, source_age, heights_for):
         number = height.lstrip("~<=")[:-1]
         if number != "--":
             marks.append((float(number), height))
-    if not rows:
-        rows = [("HW --h--m", "~--:--Z", "--m")]
+    for label in ("HW", "LW"):     # Placeholders, so there are always two rows
+        if not any(r[0].startswith(label) for r in rows):
+            rows.append((label + " --h--m", "~--:--Z", "--m"))
     rows.sort(key=lambda r: not r[0].startswith("HW"))
     # The times end 20px inside the box ("Z" or "BST"), heights just left of them
     widest_time = max(display.measure_text(t, 3) for r in rows
@@ -2036,6 +1900,9 @@ def draw_tide_card(pal, cd, turns, source_age, heights_for):
     if clock_valid():
         left = column - widest_height // 2
         centred_one(spring_neap_text(time.time()), left, 450 - left, 90, 2)
+    else:
+        left = column - widest_height // 2
+        centred_one("Clock not set", left, 450 - left, 90, 2)
     for i, (countdown, time_txt, height) in enumerate(rows):
         y = 114 + i * 66
         label, to_go = countdown.split(" ", 1)
@@ -2391,17 +2258,21 @@ def draw_calibrate_button(pal):
 
 
 def draw_sensors_screen(pal):
+    imu = lsm is not None and not sensor_failed("IMU")
+    silent = [name for name in sensor_fails if sensor_failed(name)]
     found = lsm is not None or state["lux"] is not None or cabin_pressure() is not None
-    draw_header_and_footer(pal, "CABIN & BOAT IMU", "Multi-Sensor Stick",
-                           "Live readings" if found else "Sensor stick not detected",
-                           "muted" if found else "alert")
+    status = "Live readings" if found else "Sensor stick not detected"
+    if silent:
+        status = "Not responding: " + ", ".join(silent)
+    draw_header_and_footer(pal, "CABIN & BOAT IMU", "Multi-Sensor Stick", status,
+                           "muted" if found and not silent else "alert")
 
     display.set_pen(pal["card"])
     display.rectangle(10, 82, 460, 206)
     display.set_pen(pal["accent"])
     display.text("ATTITUDE & MOTION", 22, 96, 270, 2)
 
-    if lsm is not None:
+    if imu:
         draw_calibrate_button(pal)
 
         mx, my, mz = state["motion"]
@@ -2431,7 +2302,8 @@ def draw_sensors_screen(pal):
             display.circle(int(center + share * (bar_w // 2 - 7)), y + 8, 6)
     else:
         display.set_pen(pal["muted"])
-        display.text("LSM6DS3 IMU not detected", 22, 140, 410, 2)
+        display.text("LSM6DS3 IMU not " + ("detected" if lsm is None else "responding"),
+                     22, 140, 410, 2)
 
     mode = "NIGHT MODE" if state["night_mode"] else "DAY MODE"
     lines = [f"{mode} | Backlight {int(state['backlight'] * 100)}%"]
@@ -2439,14 +2311,15 @@ def draw_sensors_screen(pal):
         lines.append(f"Light: {state['lux']:.1f} lux")
         lines.append(f"Prox: {state['prox']}")
     else:
-        lines.append("Light sensor not detected")
-    if lsm is not None:
+        lines.append("Light sensor not " +
+                     ("responding" if sensor_failed("Light") else "detected"))
+    if imu:
         ax, ay, az = state["acc"]
         gx, gy, gz = state["gyro"]
         lines.append(f"G: {ax:+.2f}, {ay:+.2f}, {az:+.2f}")
         lines.append(f"Gyro: {gx:+.0f}, {gy:+.0f}, {gz:+.0f} deg/s")
     lines.append(f"Rear LEDs: {led_percent()}% (pad Y)")
-    lines.append("SD card: OK" if sd_ok else "No SD: using internal memory")
+    lines.append("SD card: OK" if storage.sd_ok else "No SD: using internal memory")
 
     display.set_pen(pal["muted"])
     for i, line in enumerate(lines):
@@ -2655,16 +2528,17 @@ def draw_boat(heel, pitch, pens):
 
 
 def draw_boat_screen(pal):
-    found = lsm is not None
+    found = lsm is not None and not sensor_failed("IMU")
+    missing = "LSM6DS3 IMU not " + ("detected" if lsm is None else "responding")
     draw_header_and_footer(pal, "BOAT ATTITUDE", "Multi-Sensor Stick",
-                           "Live readings" if found else "LSM6DS3 IMU not detected",
+                           "Live readings" if found else missing,
                            "muted" if found else "alert")
     draw_boat_card(pal)
 
 
 def draw_boat_card(pal):
     """Everything on the Boat page that moves, inside AREA_BOAT."""
-    found = lsm is not None
+    found = lsm is not None and not sensor_failed("IMU")
     display.set_pen(pal["card"])
     display.rectangle(*AREA_BOAT)
     display.set_pen(pal["accent"])
@@ -2804,12 +2678,16 @@ def draw_wind_screen(pal):
     for i, text in enumerate(("Half 5", "Line 10", "Flag 50", "knots")):
         display.text(text, 22, 200 + i * 22, 110, 2)
     total = sum(n * v for n, v in zip(barb_parts(w_kts), (50, 10, 5)))
-    for i, text in enumerate(("From", "%d\u00b0" % (int(degrees + 0.5) % 360),
+    for i, text in enumerate(("From", "--" if degrees is None else "%d\u00b0" % (int(degrees + 0.5) % 360),
                               "Barb", "%d kt" % total if total else "Calm")):
         width = display.measure_text(text, 2)
         display.text(text, 458 - width, 200 + i * 22, WIDTH, 2)
 
-    draw_wind_barb(cx, cy, w_kts, degrees, pal)
+    if degrees is None and sum(barb_parts(w_kts)):
+        display.set_pen(pal["muted"])      # No staff: it would point somewhere
+        centred("No direction", cx - 80, 160, cy - 7, 2)
+    else:
+        draw_wind_barb(cx, cy, w_kts, degrees, pal)
 
 
 def render_ui():
@@ -2851,9 +2729,9 @@ def queue_refresh(full=True):
     update_night_and_backlight(time.ticks_ms())
     if pad is None:
         connect_pad()
-    if not sd_ok:
+    if not storage.sd_ok:
         mount_sd()
-        if sd_ok:
+        if storage.sd_ok:
             card_inserted()
     start = time.ticks_ms()
     online = ensure_wifi()

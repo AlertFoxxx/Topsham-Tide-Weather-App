@@ -1,4 +1,4 @@
-# Settings for Topsham Tides & Weather.
+# Settings for Topsham Tides & Weather. Version 1.1.0
 # Copy this file into the lib folder on the Presto.
 # Only fixed settings belong here, not anything the app changes while running.
 
@@ -7,7 +7,13 @@ LAT = 50.6803
 LON = -3.4646
 EXMOUTH_MEASURE_ID = "45127-level-tidal_level-i-15_min-mAOD"  # Exmouth Gauge
 TOPSHAM_MEASURE_ID = "45180-level-stage-i-15_min-mAOD"        # River Exe at Topsham
-TOPSHAM_LAG_MINS = 25          # +25 min river lag from Exmouth to Topsham
+TOPSHAM_LAG_MINS = 25          # Low water and tide curve: Topsham after Exmouth
+# High water only: minutes after Exmouth = BASE - PER_M x Exmouth flood range (m).
+# Fitted to 2026 gauge data; outside these ranges the fixed lag above is used.
+HW_LAG_BASE_MIN = 18.585
+HW_LAG_PER_M = 4.767
+HW_RANGE_MIN_M = 1.0
+HW_RANGE_MAX_M = 4.5
 EXMOUTH_CD_OFFSET = 1.83       # Exmouth: AECOM (2024), quoting ATT 2023
 TOPSHAM_CD_OFFSET = 1.75       # Topsham: Admiralty Chart 2290 tidal levels table
 FLAT_READINGS = 4              # 45180 unchanged over this many readings (45 min)...
