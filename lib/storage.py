@@ -1,4 +1,4 @@
-# Saving and loading for Topsham Tides & Weather. Version 1.2.0
+# Saving and loading for Topsham Tides & Weather. Version 1.4.1
 # Copy this file into the lib folder on the Presto.
 # Internal memory and SD card: saved data, settings and CSV logs. The app passes
 # in its own data; this file keeps only the state of the card.
@@ -198,7 +198,7 @@ STATION_FIELDS = ("odn", "cd", "trend", "latest_ep", "hist_cd", "hw_epoch", "lw_
 CACHE_FIELDS = ("temp_c", "wind_kts", "gust_kts", "wind_dir", "weather_desc", "pressure",
                 "wx_checked", "baro", "cabin_baro", "so_total", "so_offline", "so_active", "so_recent",
                 "so_checked", "so_history", "inshore", "inshore_checked", "logged",
-                "hw_range")
+                "hw_range", "heights")
 
 
 def save_cache(state, stations):

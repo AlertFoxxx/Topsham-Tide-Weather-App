@@ -1,4 +1,4 @@
-# Tide calculations for Topsham Tides & Weather. Version 1.3.0
+# Tide calculations for Topsham Tides & Weather. Version 1.4.3
 # Copy this file into the lib folder on the Presto.
 # Calculations only: no downloading, drawing or app settings that change.
 # Gauges and the time are passed in, so these can be tested with any data.
@@ -109,6 +109,25 @@ def topsham_predicted(ex):
     times, on Topsham Chart Datum."""
     adjust = TOPSHAM_CD_OFFSET - EXMOUTH_CD_OFFSET
     return [(ep, cd + adjust) for (ep, cd) in ex.hist_cd]
+
+
+def shift_series(pts, secs):
+    """The curve moved secs later, read off at the same times as pts, so it
+    lines up with another gauge's readings."""
+    moved = [(t + secs, v) for t, v in pts]
+    out = []
+    i = 0
+    for t, _ in pts:
+        while i + 1 < len(moved) and moved[i + 1][0] <= t:
+            i += 1
+        t0, v0 = moved[i]
+        if t == t0:
+            out.append((t, v0))
+        elif i + 1 < len(moved) and t0 < t:
+            t1, v1 = moved[i + 1]
+            if t <= t1 and t1 - t0 <= 1800:     # Not across a gap
+                out.append((t, v0 + (v1 - v0) * ((t - t0) / (t1 - t0))))
+    return out
 
 
 def find_cutoffs(chron, ex):
