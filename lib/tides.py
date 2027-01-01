@@ -1,4 +1,4 @@
-# Tide calculations for Topsham Tides & Weather. Version 1.2.0
+# Tide calculations for Topsham Tides & Weather. Version 1.3.0
 # Copy this file into the lib folder on the Presto.
 # Calculations only: no downloading, drawing or app settings that change.
 # Gauges and the time are passed in, so these can be tested with any data.
@@ -7,7 +7,8 @@
 import math
 import time
 
-from config import (EXMOUTH_CD_OFFSET, FLAT_EXM_MOVE_M, FLAT_MAX_CD, FLAT_READINGS,
+from config import (EXMOUTH_CD_OFFSET, HARMONIC_ANCHOR_TIDES, HARMONIC_MATCH_SECS,
+                    FLAT_EXM_MOVE_M, FLAT_MAX_CD, FLAT_READINGS,
                     FLAT_SPREAD_M, HALF_CYCLE_SECS, HW_LAG_BASE_MIN, HW_LAG_PER_M,
                     HW_FALLBACK_RANGE_M, HW_RANGE_KEEP_SECS, HW_RANGE_MAX_M, HW_RANGE_MIN_M, MAX_EXTRAPOLATE_SECS,
                     SPRING_LAG_DAYS, SPRING_SWING_M, TIDAL_CYCLE_SECS,
@@ -64,6 +65,9 @@ def get_nearest_and_next_turning_points(hw_ep, lw_ep, now_ep):
       2) Next upcoming turning point (HW or LW) for the 'NEXT HW/LW ~HH:MM BST/Z' line
     """
     candidates = []
+    if isinstance(hw_ep, list):         # Predicted HW times, used as they are
+        candidates = [("HW", ep) for ep in hw_ep]
+        hw_ep = None
     for label, base_ep in (("HW", hw_ep), ("LW", lw_ep)):
         if base_ep is not None:
             for shift in (-TIDAL_CYCLE_SECS, 0, TIDAL_CYCLE_SECS, 2 * TIDAL_CYCLE_SECS):
@@ -90,6 +94,9 @@ def tide_events(turns, now_ep):
     other, base = ("LW", turns[1]) if label == "HW" else ("HW", turns[0])
     if base is None:
         return [(label, ep)]
+    if isinstance(base, list):
+        later = [t for t in base if t > ep]
+        return [(label, ep), (other, later[0])] if later else [(label, ep)]
     while base > ep:
         base -= TIDAL_CYCLE_SECS
     while base <= ep:
@@ -209,6 +216,55 @@ def peak_adjust(pts, hw_ep):
     return 0
 
 
+def nearest_index(times, ep):
+    """Index of the time in a sorted list closest to ep."""
+    low, high = 0, len(times) - 1
+    while low < high:
+        mid = (low + high) // 2
+        if times[mid] < ep:
+            low = mid + 1
+        else:
+            high = mid
+    if low and ep - times[low - 1] <= times[low] - ep:
+        low -= 1
+    return low
+
+
+def observed_hw(pts):
+    """Time of the latest HW the readings show (fitted to the peak), or None."""
+    flood = latest_flood(pts)
+    return None if flood is None else flood[1] + peak_adjust(pts, flood[1])
+
+
+def hw_schedule(table, pts, now_ep):
+    """[(time, source)] for the Exmouth HWs around now, or None if the table is
+    missing or does not cover now. The latest observed HW corrects the table for
+    the next HARMONIC_ANCHOR_TIDES tides. Source: "observed", "anchored",
+    "predicted" or "extrapolated" (12h25m past the end of the table)."""
+    if not table or not table[0] <= now_ep <= table[-1]:
+        return None
+    seen = observed_hw(pts)
+    anchor = None
+    if seen is not None:
+        i = nearest_index(table, seen)
+        if abs(seen - table[i]) <= HARMONIC_MATCH_SECS:
+            anchor, offset = i, seen - table[i]
+    centre = nearest_index(table, now_ep)
+    schedule = []
+    for j in range(max(0, centre - 3), min(len(table), centre + 5)):
+        if anchor is not None and 0 <= j - anchor <= HARMONIC_ANCHOR_TIDES:
+            schedule.append((table[j] + offset, "observed" if j == anchor else "anchored"))
+        else:
+            schedule.append((table[j], "predicted"))
+    if centre + 5 > len(table):
+        schedule.append((schedule[-1][0] + TIDAL_CYCLE_SECS, "extrapolated"))
+    return schedule
+
+
+def schedule_times(schedule):
+    return None if schedule is None else [ep for ep, _ in schedule]
+
+
 def topsham_hw_estimate(ex, saved, now_ep):
     """Topsham HW worked out from Exmouth's, or None without Exmouth data."""
     if ex.hw_epoch is None:
@@ -218,9 +274,19 @@ def topsham_hw_estimate(ex, saved, now_ep):
     return int(ex.hw_epoch + peak_adjust(ex.hist_cd, ex.hw_epoch) + lag * 60)
 
 
-def topsham_turning_points(ex, tq, saved, now_ep):
+def topsham_turning_points(ex, tq, saved, now_ep, schedule=None):
     """HW as measured by 45180 once it has seen this tide, else worked out from
     Exmouth. LW is Exmouth's own, with no offset: 45180 cannot see Topsham's."""
+    if schedule is not None:            # Each predicted Exmouth HW, plus the lag
+        rise = hw_range(ex.hist_cd, saved, now_ep)[0]
+        lag = int((HW_LAG_BASE_MIN - HW_LAG_PER_M * rise) * 60)
+        times = [int(ep + lag) for ep, _ in schedule]
+        if (tq.is_fresh() and tq.hw_epoch is not None
+                and any(t == tq.hw_epoch for t, _ in tq.hist_cd)):
+            i = nearest_index(times, tq.hw_epoch)
+            if abs(times[i] - tq.hw_epoch) < 3 * 3600:
+                times[i] = tq.hw_epoch  # Measured by 45180
+        return times, ex.lw_epoch
     hw = topsham_hw_estimate(ex, saved, now_ep)
     if tq.is_fresh() and tq.hw_epoch is not None:
         # A time that matches a reading was measured, not projected forward
@@ -236,7 +302,7 @@ def topsham_trend(ex, tq):
     return ex.trend if ex.is_fresh() else None
 
 
-def tide_direction(ex, tq, saved, now_ep):
+def tide_direction(ex, tq, saved, now_ep, schedule=None):
     """"FLOODING", "EBBING", "SLACK" or None, the same terms as the tide pages."""
     trend = topsham_trend(ex, tq)      # What the gauges are doing now
     if trend and (tq.is_live() or ex.is_fresh()):
@@ -244,7 +310,7 @@ def tide_direction(ex, tq, saved, now_ep):
     age = ex.age_secs()          # Otherwise estimate from the HW/LW times
     if age is None or age > MAX_EXTRAPOLATE_SECS:
         return None
-    next_lbl = get_nearest_and_next_turning_points(*topsham_turning_points(ex, tq, saved, now_ep),
+    next_lbl = get_nearest_and_next_turning_points(*topsham_turning_points(ex, tq, saved, now_ep, schedule),
                                                   now_ep=now_ep)[2]
     if next_lbl is None:
         return None

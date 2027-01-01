@@ -2,7 +2,7 @@
 
 A tide and weather display for sailors on the Exe Estuary, written in MicroPython for the Pimoroni Presto.
 
-> **Not for navigation.** This is a hobby app that estimates some values. Check official tide tables, charts and forecasts before going afloat. It has been tested in simulation only, not yet verified on hardware.
+> **Not for navigation.** This is a hobby app that estimates some values. Check official tide tables, charts and forecasts before going afloat.
 
 ## Screens
 
@@ -49,7 +49,7 @@ Optional extras from the Presto Starter Kit (the app runs without them):
    WIFI_PASSWORD = "password"
    ```
    The app scans and joins the first saved network in range. Only 2.4 GHz networks work, and hidden networks are not found. With no `WIFI_NETWORKS`, it uses `WIFI_SSID`.
-3. Create a folder called `lib` on the Presto, if there isn't one, and copy `config.py`, `storage.py` and `tides.py` into it (all from the same version).
+3. Create a folder called `lib` on the Presto, if there isn't one, and copy `config.py`, `storage.py`, `tides.py` and `hw_table.py` into it (all from the same version).
 4. Copy `topsham_tides_weather.py` to the Presto. To start it at power-on, save it as `main.py`.
 5. Run it from [Thonny, Python IDE for beginners](https://thonny.org/) or the launcher. `ImportError: no module named 'config'` (or `'storage'` or `'tides'`) means step 3 was missed.
 
@@ -147,7 +147,8 @@ When a reading is out of date, the box keeps the last heading and colour, the he
 In night mode everything is red.
 
 - **HW / LW times** are the app's own estimates, not tide table predictions.
-- **Topsham high water** is the gauge's own measurement once it has seen that tide. Before then it is Exmouth's high water plus `18.6 - 4.8 x range` minutes, where range is the rise in metres of an Exmouth flood (2026 gauge data). The range used is the latest complete flood; if none can be measured, the last good one up to 25 hours old; otherwise 3.07 m, the 2026 median. Times for tides still to come are typically within about 10 minutes, and 9 in 10 within about 20.
+- **Exmouth high water times** come from a table of predictions (`lib/hw_table.py`, to the end of 2027). Once the gauge has shown a high water, the next two are corrected by how early or late that one was. The table is a harmonic fit to Exmouth Marina readings from the [Southwest Regional Coastal Monitoring Programme](https://coastalmonitoring.org). Tested on 2026 gauge data, the typical error was about 4 minutes with a correction and 7 without (9 in 10 within about 20). Weather and river flow are not predicted. Without the table, or after it ends, high water is the last one plus 12h25m.
+- **Topsham high water** is the gauge's own measurement once it has seen that tide. Before then it is Exmouth's high water plus `18.6 - 4.8 x range` minutes, where range is the rise in metres of an Exmouth flood (2026 gauge data). The range used is the latest complete flood; if none can be measured, the last good one up to 25 hours old; otherwise 3.07 m, the 2026 median.
 - **Low water on the Topsham page is Exmouth's**, labelled **EXMOUTH LW**: its time and height at Exmouth, with nothing added. The Topsham gauge cannot see low water.
 - **The graph's height labels** match the HW and LW figures in the tide box.
 - **The right of the tide box** shows springs/neaps, then the closest high or low water and the one after it, with **HW** always on top. Each has the time to go (**-**) or since (**+**), then its height and clock time.
@@ -200,6 +201,7 @@ These are in `config.py`, in the Presto's `lib` folder.
 | Setting | Default | Purpose |
 |---|---|---|
 | `HW_FALLBACK_RANGE_M` | 3.07 | Flood range used when none can be measured |
+| `HARMONIC_ANCHOR_TIDES` | 2 | Tides after an observed high water that it corrects |
 | `HW_RANGE_KEEP_SECS` | 90000 | How long the last good flood range is reused (25 hours) |
 | `HW_LAG_BASE_MIN` / `HW_LAG_PER_M` | 18.585 / 4.767 | Topsham high-water delay formula |
 | `EXMOUTH_CD_OFFSET` | 1.83 | Converts the Exmouth gauge to Chart Datum (m) |
@@ -239,3 +241,7 @@ The chart extract is an older copy hosted by Exmouth Gig Club, so check a curren
 - [South West Water](https://www.southwestwater.co.uk/) open data: storm overflows (CC BY 4.0)
 
 This project is not affiliated with or endorsed by any of these organisations.
+
+## Data attribution
+
+Exmouth high water predictions are derived from Exmouth Marina observations. Data courtesy of the Southwest Regional Coastal Monitoring Programme, © Teignbridge District Council, under the [Open Government Licence](https://coastalmonitoring.org/CCO_OGL.pdf). They are unofficial estimates, not endorsed by the data provider. **Not for navigation.**
