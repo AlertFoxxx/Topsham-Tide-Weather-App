@@ -150,12 +150,38 @@ In night mode everything is red.
 - **Exmouth high water times** come from a table of predictions (`lib/hw_table.py`, to the end of 2027). Once the gauge has shown a high water, the next two are corrected by how early or late that one was. The table is a harmonic fit to Exmouth Marina readings from the [Southwest Regional Coastal Monitoring Programme](https://coastalmonitoring.org). Tested on 2026 gauge data, the typical error was about 4 minutes with a correction and 7 without (9 in 10 within about 20). Weather and river flow are not predicted. Without the table, or after it ends, high water is the last one plus 12h25m.
 - **Topsham high water** is the gauge's own measurement once it has seen that tide. Before then it is Exmouth's high water plus `18.6 - 4.8 x range` minutes, where range is the rise in metres of an Exmouth flood (2026 gauge data). The range used is the latest complete flood; if none can be measured, the last good one up to 25 hours old; otherwise 3.07 m, the 2026 median.
 - **Low water on the Topsham page is Exmouth's**, labelled **EXMOUTH LW**: its time and height at Exmouth, with nothing added. The Topsham gauge cannot see low water.
-- **The graph's height labels** match the HW and LW figures in the tide box.
+- **Graph lines:** a solid line at each whole metre, and labelled dashed lines at the HW and LW heights in the tide box. On the Topsham page the LW is Exmouth's. The yellow line is Exmouth's readings moved later by the minutes in its key: the same delay used for Topsham's HW time. It is an assumption away from high water.
+- **Last known heights:** if a HW or LW height is not available, the last one shown is kept, marked **~**.
 - **The right of the tide box** shows springs/neaps, then the closest high or low water and the one after it, with **HW** always on top. Each has the time to go (**-**) or since (**+**), then its height and clock time.
 - **HW / LW heights:** a plain figure was seen on the gauge. **~** marks an estimate: the last high or low water seen, adjusted towards springs or neaps. Wind, pressure and river flow can move the real height by several tenths of a metre.
 - **SPRINGS / NEAPS** counts days to or from the nearest one, worked out from the Moon. **-2d** means two days away and **+2d** two days ago. It assumes spring tides come 1.5 days after new and full Moon.
 - **Old** means the latest reading is more than 45 minutes old. Gauge data does not always arrive every 15 minutes.
 - **OFFLINE** means the named gauge has no recent reading.
+
+## How the Topsham high water estimates were worked out
+
+Both are used until the Topsham gauge has seen the high water itself.
+
+### Time
+
+    Topsham HW = Exmouth HW + (18.585 - 4.767 x range) minutes
+
+**range** is how far the water rose at Exmouth, in metres, from low to high water. A range of 2.29 m gives about 8 minutes.
+
+- **Data:** Environment Agency readings from both gauges, 1 January to 27 December 2026, giving 554 matched high waters with Exmouth ranges of 1.29 to 4.06 m.
+- **Method:** each high water time was taken from a curve fitted to the readings either side of the peak. A straight line was then fitted to the Topsham delay against the Exmouth range.
+- **Accuracy of the delay:** median error 1.8 minutes, 9 in 10 within about 6. A separate re-check gave 1.8 and 6.5. This does not include any error in predicting Exmouth's high water.
+- **Limits:** one year of data, tested on the same year. The exact numbers depend on how the line is fitted and how peaks are picked.
+
+### Height
+
+    next HW = last Topsham HW + 0.6 x (spring factor now - spring factor then)
+
+The **spring factor** runs from -1 at neaps to +1 at springs, worked out from the Moon, with spring tides taken to be 1.5 days after new and full Moon.
+
+- **The 0.6 m** is half the difference between a mean spring high water (4.6 m) and a mean neap one (3.4 m). The source of those two figures was not recorded.
+- **Check on 2026 Topsham readings,** predicting each high water from the one before: median error 0.18 m, 9 in 10 within 0.33 m. Without the adjustment, 9 in 10 were within 0.39 m. The best-fitting figure was 0.51 m, which did no better in practice.
+- Weather and river flow are not included.
 
 ## When the Topsham gauge "bottoms out"
 
@@ -165,7 +191,7 @@ Near low water the Topsham gauge (45180) can stop following the tide and hold on
 - the level is no higher than 3.2 m, and
 - Exmouth is still moving, or sits clearly above or below that level.
 
-The page then says it is **Estimated from Exmouth gauge 45127**, and marks the figure **Estimated height**. The estimate is Exmouth's readings, at Exmouth's times, on Topsham's Chart Datum. It is drawn in yellow on the graph.
+The page then says it is **Estimated from Exmouth gauge 45127**, and marks the figure **Estimated height**. The estimate is Exmouth's readings moved later by the HW delay, on Topsham's Chart Datum. The large figure is where the yellow line ends.
 
 Limits:
 

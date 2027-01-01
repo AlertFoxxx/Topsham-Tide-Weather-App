@@ -1,7 +1,7 @@
 # ICON monitoring
 # NAME Topsham Tides & Weather
 # DESC Tides & Weather App for Topsham on the Exe Estuary
-# Version 1.3.0
+# Version 1.4.4
 
 from presto import Presto
 
@@ -242,6 +242,7 @@ state = {
     "baro": [],         # Past 24h: [epoch, sea-level hPa]
     "cabin_baro": [],   # Past 24h: [epoch, sensor hPa]
     "hw_range": None,   # Last good Exmouth flood: [rise_m, epoch of its HW]
+    "heights": {},      # Last known HW and LW heights shown, by page
     "logged": {},       # Newest gauge reading written to the log, per station
     "so_status": "Syncing overflows...",
 }
@@ -1545,58 +1546,53 @@ def draw_24h_curve_card(x, y, w, h, keys, primary_pts, pal, pred_pts=None, marks
     max_ep = time.time() if clock_valid() else max(all_eps)
     span_ep = max(max_ep - min_ep, 900)
 
-    widest = max([display.measure_text(label, 2) for _, label in marks] + [0])
-    pad_l, pad_r, pad_t, pad_b = max(64, widest + 18), 16, 48, 24
+    # Room for the longest label, so the graphs line up on both tide pages
+    widest = display.measure_text("8.8m", 2)
+    pad_l, pad_r, pad_t, pad_b = widest + 18, 16, 48, 24
     plot_w = w - pad_l - pad_r
     plot_h = h - pad_t - pad_b
 
-    # Lines at the HW and LW shown above; the data's own range if there are none
-    if not marks:
-        marks = [(max_v, "%.1fm" % max_v), (min_v, "%.1fm" % min_v)]
-    for value, label in marks:
-        line_y = int(y + pad_t + plot_h - ((value - min_v) / span_v) * plot_h)
+    def line_y(value):
+        return int(y + pad_t + plot_h - ((value - min_v) / span_v) * plot_h)
+
+    # A solid line at each whole metre, then labelled dashed ones at HW and LW
+    for metres in range(math.ceil(min_v), math.floor(max_v) + 1):
+        gy = line_y(metres)
         display.set_pen(pal["card_alt"])
-        display.line(x + pad_l, line_y, x + w - pad_r, line_y)
+        display.line(x + pad_l, gy, x + w - pad_r, gy)
+    for value, label in marks:
+        my = line_y(value)
         display.set_pen(pal["muted"])
-        display.text(label, x + 12, line_y - 8, WIDTH, 2)
+        for dash in range(x + pad_l, x + w - pad_r, 12):
+            display.line(dash, my, min(dash + 6, x + w - pad_r), my)
+        display.text(label, x + 12, my - 8, WIDTH, 2)
 
     hrs_span = max(1, int(round(span_ep / 3600.0)))
     display.text(f"-{hrs_span}h", x + pad_l, y + h - 18, 60, 2)
     display.text(f"-{hrs_span // 2}h", x + pad_l + (plot_w // 2) - 18, y + h - 18, 60, 2)
     display.text("NOW", x + w - pad_r - 34, y + h - 18, 45, 2)
 
-    def plot_series(pts, pen_col):
-        xy = []
-        for ep, val in pts:
-            px = int(x + pad_l + ((ep - min_ep) / span_ep) * plot_w)
-            py = int(y + pad_t + plot_h - ((val - min_v) / span_v) * plot_h)
-            xy.append((px, py))
+    # One line in time order: 45180 where it has a reading, else the estimate
+    line = {ep: (val, "yellow") for ep, val in pred_pts or ()}
+    line.update({ep: (val, "accent") for ep, val in primary_pts})
+    last = None
+    for ep in sorted(line):
+        val, name = line[ep]
+        px = int(x + pad_l + ((ep - min_ep) / span_ep) * plot_w)
+        py = int(y + pad_t + plot_h - ((val - min_v) / span_v) * plot_h)
+        if last:
+            last_ep, x0, y0, last_name = last
+            # Where the two lines meet, allow for a few missing readings
+            if ep - last_ep <= (1800 if name == last_name else 3600):
+                display.set_pen(pal[name if name == last_name else "yellow"])
+                display.line(x0, y0, px, py)
+                display.line(x0, y0 + 1, px, py + 1)
+        last = (ep, px, py, name)
 
-        display.set_pen(pen_col)
-        for i in range(len(xy) - 1):
-            x0, y0 = xy[i]
-            x1, y1 = xy[i + 1]
-            if pts[i + 1][0] - pts[i][0] > 1800:
-                continue    # Gap: readings left out
-            display.line(x0, y0, x1, y1)
-            display.line(x0, y0 + 1, x1, y1 + 1)
-
-        return pts[-1][0], xy[-1], pen_col if xy else None
-
-    ends = []
-    if pred_pts:
-        ends.append(plot_series(pred_pts, pal["yellow"]))
-    if primary_pts:
-        ends.append(plot_series(primary_pts, pal["accent"]))
-
-    # One dot only, on whichever line has the newest reading
-    if ends:
-        newest = ends[0]
-        for end in ends[1:]:
-            if end[0] >= newest[0]:
-                newest = end
-        display.set_pen(newest[2])
-        display.circle(newest[1][0], newest[1][1], 5)
+    # One dot only, on the newest reading
+    if last:
+        display.set_pen(pal[last[3]])
+        display.circle(last[1], last[2], 5)
 
 
 def tide_events(turns):
@@ -1635,15 +1631,23 @@ def draw_tide_card(pal, cd, turns, source_age, heights_for, lw_heading="",
     # always on top. Two columns: HW/LW above its height, and time to go above
     # the clock time
     rows = []
-    marks = []      # HW and LW heights, to label the graph with
     for (label, ep), height in zip(events, heights_for(events)):
         rows.append(format_tide_countdown(label, ep) + (height,))
-        number = height.lstrip("~<=")[:-1]
-        if number != "--" and not (lw_heading and label == "LW"):
-            marks.append((float(number), height))
     for label in ("HW", "LW"):     # Placeholders, so there are always two rows
         if not any(r[0].startswith(label) for r in rows):
             rows.append((label + " --h--m", "~--:--Z", "--m"))
+    # Keep the last known height rather than show "--m", even after a restart
+    page = "tq" if lw_heading else "ex"
+    marks = []      # HW and LW heights, to label the graph with
+    for i, (countdown, time_txt, height) in enumerate(rows):
+        name = page + countdown[:2]
+        if height != "--m":
+            state["heights"][name] = height.lstrip("~")
+        elif name in state["heights"]:
+            height = "~" + state["heights"][name]
+            rows[i] = (countdown, time_txt, height)
+        if height != "--m":
+            marks.append((float(height.lstrip("~")[:-1]), height.lstrip("~")))
     rows.sort(key=lambda r: not r[0].startswith("HW"))
     # The times end 20px inside the box ("Z" or "BST"), heights just left of them
     widest_time = max(display.measure_text(t, 3) for r in rows
@@ -1756,13 +1760,17 @@ def draw_topsham_screen(pal):
     # 45180 has flat-lined. All of it is shown if 45180 is completely offline.
     age = tq.age_secs()
     stored = tq.latest_ep is not None and (age is None or age <= 24 * 3600)
+    # The yellow line is Exmouth moved later by the HW lag, as shown in its key
+    rise = tides.hw_range(ex.hist_cd, state["hw_range"], time.time())[0]
+    lag = round(HW_LAG_BASE_MIN - HW_LAG_PER_M * rise)
+    line = tides.shift_series(exm, lag * 60)
     if stored:      # Yellow line wherever 45180 has stopped following the tide
         tail = tq.latest_ep in tq.cut
-        pred = [pt for pt in exm
+        pred = [pt for pt in line
                 if (tail and pt[0] > tq.latest_ep)
                 or any(abs(pt[0] - t) <= 480 for t in tq.cut)]
     else:
-        pred = exm
+        pred = line
 
     source = tq if live_ok else ex
     if live_ok:
@@ -1776,7 +1784,7 @@ def draw_topsham_screen(pal):
     if live_ok:
         cd = tq.cd
     else:
-        cd = exm[-1][1] if exm else None
+        cd = (line or exm)[-1][1] if exm else None     # Where the yellow line ends
         if tq.is_fresh() and tq.is_cut():
             if cd is None or cd > tq.cd:
                 cd = "<=%.2fm" % tq.cd    # 45180 says it is at least this low
@@ -1785,7 +1793,8 @@ def draw_topsham_screen(pal):
     marks = draw_tide_card(pal, cd, topsham_turning_points(), source.age_secs(),
                            topsham_heights, "EXMOUTH LW", note)
 
-    draw_24h_curve_card(10, 248, 460, 172, (("Topsham", "accent"), ("Estimate (Exmouth)", "yellow")),
+    estimate = "Exmouth (%+d mins)" % lag
+    draw_24h_curve_card(10, 248, 460, 172, (("Topsham", "accent"), (estimate, "yellow")),
                         tq.hist_cd, pal, pred_pts=pred, marks=marks)
 
 
