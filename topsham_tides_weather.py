@@ -1,7 +1,7 @@
 # ICON monitoring
 # NAME Topsham Tides & Weather
 # DESC Tides & Weather App for Topsham on the Exe Estuary
-# Version 1.2.0
+# Version 1.3.0
 
 from presto import Presto
 
@@ -60,6 +60,13 @@ from config import *     # lib/config.py: fixed values only
 import storage           # lib/storage.py
 import tides             # lib/tides.py: tide calculations
 from tides import find_cutoffs, find_turning_points, gauge_trend, spring_neap_text
+try:
+    import hw_table           # lib/hw_table.py: predicted Exmouth HW times
+    _base = time.mktime(hw_table.BASE_DATE + (0, 0, 0, 0, 0))
+    HW_TABLE = [int(_base) + m * 60 for m in hw_table.MINUTES]
+    del _base
+except ImportError:
+    HW_TABLE = None           # HW times then come from the last HW plus 12h25m
 from storage import append_lines, iso_to_epoch, mount_sd, utc_str
 
 # Some MicroPython builds count time from 2000 instead of 1970
@@ -251,8 +258,18 @@ WMO_CODES = {
 }
 
 
+def hw_schedule():
+    return tides.hw_schedule(HW_TABLE, ex.hist_cd, time.time())
+
+
+def exmouth_turning_points():
+    hws = tides.schedule_times(hw_schedule())
+    return (ex.hw_epoch if hws is None else hws), ex.lw_epoch
+
+
 def topsham_turning_points():
-    return tides.topsham_turning_points(ex, tq, state["hw_range"], time.time())
+    return tides.topsham_turning_points(ex, tq, state["hw_range"], time.time(),
+                                        hw_schedule())
 
 
 def topsham_trend():
@@ -720,6 +737,12 @@ def fetch_ea_station(station, full=True):
                 state["hw_range"] = tides.range_to_remember(ex.hist_cd, state["hw_range"])
                 rise, source = tides.hw_range(ex.hist_cd, state["hw_range"], time.time())
                 print("HW range %.2f m (%s)" % (rise, source))
+                schedule = hw_schedule() or []
+                for ep, how in [e for e in schedule if e[0] >= time.time()][:3]:
+                    t = time.gmtime(ep)
+                    print("Exmouth HW %02d/%02d %02d:%02dZ (%s)" % (t[2], t[1], t[3], t[4], how))
+                if not schedule:
+                    print("Exmouth HW: no prediction table, using 12h25m")
             last_err = None
             lap("turns")
             note_check(station, previous_ep)
@@ -822,7 +845,8 @@ def from_quay(lat, lon, watercourse):
 
 
 def tide_direction():
-    return tides.tide_direction(ex, tq, state["hw_range"], time.time())
+    return tides.tide_direction(ex, tq, state["hw_range"], time.time(),
+                                hw_schedule())
 
 
 def discharge_colour(side, tide):
@@ -1599,7 +1623,8 @@ def draw_tide_card(pal, cd, turns, source_age, heights_for, lw_heading="",
     else:
         cd_str = cd if isinstance(cd, str) else f"{cd:.2f}m"
     if source_age is None or source_age > MAX_EXTRAPOLATE_SECS:
-        turns = (None, None)
+        # Predicted HW times need no gauge; LW does
+        turns = (turns[0] if isinstance(turns[0], list) else None, None)
     events = tide_events(turns) if clock_valid() else []
 
     old = key == "OLD DATA"     # The LEDs stay red; the box keeps the last trend
@@ -1717,7 +1742,7 @@ def draw_exmouth_screen(pal):
     draw_header_and_footer(pal, "EXMOUTH MARINA TIDE", gauge_line(ex),
                            *reading_line(ex, problem=problem))
 
-    marks = draw_tide_card(pal, ex.cd, (ex.hw_epoch, ex.lw_epoch), ex.age_secs(),
+    marks = draw_tide_card(pal, ex.cd, exmouth_turning_points(), ex.age_secs(),
                            exmouth_heights)
 
     draw_24h_curve_card(10, 248, 460, 172, (("Exmouth", "accent"),),

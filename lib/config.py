@@ -1,4 +1,4 @@
-# Settings for Topsham Tides & Weather. Version 1.2.0
+# Settings for Topsham Tides & Weather. Version 1.3.0
 # Copy this file into the lib folder on the Presto.
 # Only fixed settings belong here, not anything the app changes while running.
 
@@ -26,6 +26,10 @@ FLAT_EXM_MOVE_M = 0.25         # ...while Exmouth moves, or is well above or bel
 FLAT_MAX_CD = 3.2              # Never treat a level above this as cut off
 TIDAL_CYCLE_SECS = 44714       # Mean semi-diurnal tidal period (12h 25m 14s)
 HALF_CYCLE_SECS = 22357        # Mean flood/ebb duration (~6h 12m 37s)
+
+# Predicted Exmouth HW times (lib/hw_table.py)
+HARMONIC_ANCHOR_TIDES = 2          # An observed HW corrects this many tides after it
+HARMONIC_MATCH_SECS = 90 * 60      # Further than this from a prediction: not used
 STALE_GAUGE_SECS = 45 * 60     # Treat 45180 as offline if reading > 45m old
 UPDATE_INTERVAL_MS = 15 * 60 * 1000  # Check web APIs every 15 minutes
 INSHORE_INTERVAL_SECS = 60 * 60      # ...but the inshore forecast only hourly
